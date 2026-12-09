@@ -11,6 +11,7 @@ public struct PopoverView: View {
     var showsFooter: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isSnapshotRender) private var rendering
+    @State private var contentHeight: CGFloat = 0
 
     public init(model: AppModel, showsFooter: Bool = true) {
         self.model = model
@@ -31,8 +32,6 @@ public struct PopoverView: View {
         .padding(Lun.space2)
         .frame(width: 360)
         .background(model.slowSince == nil ? Lun.tintCalm : Lun.tintSlow)
-        // Show fewer, a shorter page, an answer cleared: the menu gets shorter and must stay under the menu bar.
-        .background { if !rendering { TopAnchored() } }
         .foregroundStyle(Lun.ink)
         .tint(Lun.ink)
         .overlay(alignment: .bottom) {
@@ -42,6 +41,11 @@ public struct PopoverView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
         }
+        // Show fewer, a shorter page, a cleared answer: macOS doesn't shrink the menu's window by itself.
+        // Until it has been shrunk to the measured height, the content keeps to the top of it.
+        .background { if !rendering { WindowFitted(contentHeight: contentHeight) } }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        .frame(maxHeight: rendering ? nil : .infinity, alignment: .top)
         .animation(reduceMotion ? nil : Lun.settle, value: model.toast)
         .animation(reduceMotion ? nil : Lun.glide, value: model.slowSince == nil)
         .onExitCommand { if model.page != .overview { model.page = .overview } }
