@@ -108,6 +108,35 @@ public enum Workloads {
         .sorted { ($0.footprint, $0.id) > ($1.footprint, $1.id) }
     }
 
+    /// What to call several small workloads counted together: "Agents and servers", or "Other agents and
+    /// servers" beside agents that have a row of their own.
+    public static func title(of workloads: [Workload], besideOthers: Bool) -> String {
+        let agents = workloads.contains { !$0.agentIDs.isEmpty }
+        let servers = workloads.contains { !$0.serverIDs.isEmpty }
+        let browsers = workloads.contains { !$0.browserIDs.isEmpty }
+        let name = agents ? (servers ? "agents and servers" : "agents") : servers ? "dev servers" : browsers ? "test browsers" : "builds"
+        let title = besideOthers ? "other \(name)" : name
+        return title.prefix(1).uppercased() + title.dropFirst()
+    }
+
+    /// What several workloads are, by number: "2 dev servers idle for 2 h, 4 agents, 1 build, 3 test browsers".
+    /// The idle servers come first, since they are the ones there is something to do about.
+    public static func summary(of workloads: [Workload]) -> String {
+        func count(_ number: Int, _ one: String) -> String? {
+            number == 0 ? nil : number == 1 ? "1 \(one)" : "\(number) \(one)s"
+        }
+        func total(_ ids: (Workload) -> [String]) -> Int { workloads.reduce(0) { $0 + ids($1).count } }
+        let left = workloads.filter { !$0.leftoverIDs.isEmpty }
+        let idle = left.reduce(0) { $0 + $1.serverIDs.count }
+        var parts: [String] = []
+        if let servers = count(idle, "dev server"), let quiet = left.map(\.quietFor).min() {
+            parts.append("\(servers) idle for \(Format.minutes(quiet))")
+        }
+        parts += [count(total(\.agentIDs), "agent"), count(total(\.buildIDs), "build"),
+                  count(total(\.serverIDs) - idle, "dev server"), count(total(\.browserIDs), "test browser")].compactMap { $0 }
+        return parts.joined(separator: ", ")
+    }
+
     /// Fills in how long each workload has been quiet, from when each was last seen busy. One that is new
     /// starts at zero, and `lastBusy` forgets the ones that are gone.
     public static func timed(_ workloads: [Workload], lastBusy: inout [String: Date], now: Date) -> [Workload] {

@@ -3,7 +3,8 @@ import HeadroomCore
 import SwiftUI
 
 /// Who holds the memory: one bar as wide as the Mac's RAM, and a row for each holder under it. An agent's
-/// row counts everything it has running and carries the one thing to do about it.
+/// row counts everything it has running and carries the one thing to do about it. What is too small to name
+/// is still counted, in rows that say what it is, so the rows account for all the memory in use.
 struct MemoryCard: View {
     let model: AppModel
     let breakdown: MemoryBreakdown
@@ -13,12 +14,16 @@ struct MemoryCard: View {
         let id: String
         let title: String
         var line: String?
+        var lineLimit = 1
         let bytes: UInt64
         let share: Double
         let color: Color
         var paused = false
         var act: Act?
     }
+
+    /// Less than this squeezed out is not worth a line.
+    private static let leastSqueezed: UInt64 = 536_870_912
 
     private struct Act {
         let label: String
@@ -56,7 +61,7 @@ struct MemoryCard: View {
                                 .opacity(entry.paused ? 0.45 : 1)
                                 .frame(width: 8, height: 8)
                                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }
-                            RowText(title: entry.title, line: entry.line)
+                            RowText(title: entry.title, line: entry.line, lineLimit: entry.lineLimit)
                         }
                         // The sizes and the buttons are columns of their own, so both line up down the card.
                         Text(Format.bytes(entry.bytes))
@@ -81,6 +86,15 @@ struct MemoryCard: View {
                     }
                 }
             }
+            // The rows count what each holds in all; this is the part of it that is not in memory just now,
+            // and why they add up to more than is in use.
+            if breakdown.squeezed >= Self.leastSqueezed {
+                Text("\(Format.bytes(breakdown.squeezed)) of this is compressed or swapped out")
+                    .font(Lun.callout)
+                    .foregroundStyle(Lun.muted)
+                    .monospacedDigit()
+                    .help("macOS compresses memory that has not been used for a while and moves some of it to disk")
+            }
         }
         .padding(.vertical, Lun.space3)
         .padding(.horizontal, Lun.space4)
@@ -93,18 +107,34 @@ struct MemoryCard: View {
         let colors = HolderColours.assign(breakdown.holders)
         var entries = zip(breakdown.holders, zip(breakdown.shares, colors)).map { holder, rest in
             var entry = Entry(id: holder.id, title: holder.title, bytes: holder.bytes, share: rest.0, color: rest.1)
-            if holder.workloads.count > 1 {
+            if holder.id == MemoryHolder.leftoversID {
                 idle(&entry, holder.workloads)
+            } else if holder.id == MemoryHolder.smallWorkID {
+                several(&entry, holder.workloads)
             } else if let workload = holder.workloads.first {
                 work(&entry, workload)
             }
             return entry
         }
-        if breakdown.restShare >= 0.01 {
-            entries.append(Entry(id: "rest", title: entries.isEmpty ? "In use" : "Other", bytes: breakdown.restBytes,
-                                 share: breakdown.restShare, color: Lun.rest))
+        let small = breakdown.smallApps
+        if small.share >= MemoryBreakdown.leastShare {
+            entries.append(Entry(id: "apps", title: entries.isEmpty ? "Apps" : "Smaller apps", line: counts(small), lineLimit: 2,
+                                 bytes: small.bytes, share: small.share, color: Lun.rest))
+        }
+        if breakdown.system.share >= MemoryBreakdown.leastShare {
+            entries.append(Entry(id: "system", title: "macOS", bytes: breakdown.system.bytes, share: breakdown.system.share,
+                                 color: Lun.system))
         }
         return entries
+    }
+
+    /// "71 apps, 174 processes": short enough for one line beside a column of buttons.
+    private func counts(_ rest: MemoryRest) -> String {
+        func count(_ number: Int, _ one: String, _ many: String) -> String? {
+            number == 0 ? nil : number == 1 ? "1 \(one)" : "\(number) \(many)"
+        }
+        return [count(rest.apps, "app", "apps"), count(rest.processes, "process", "processes"),
+                count(rest.workloads, "agent", "agents")].compactMap { $0 }.joined(separator: ", ")
     }
 
     /// One agent's or one checkout's row.
@@ -119,6 +149,16 @@ struct MemoryCard: View {
         } else if model.canPause(workload) {
             let help = workload.agentIDs.isEmpty ? "Freeze It Until You Resume" : "Freeze What It Runs; the Agent Keeps Its Place"
             entry.act = Act(label: "Pause", help: help) { model.pause(workload) }
+        }
+    }
+
+    /// The agents, dev servers and test browsers too small for a row each, as one row.
+    private func several(_ entry: inout Entry, _ workloads: [Workload]) {
+        entry.line = Workloads.summary(of: workloads)
+        entry.lineLimit = 2
+        let idle = workloads.filter { !$0.leftoverIDs.isEmpty }
+        if !idle.isEmpty {
+            entry.act = Act(label: "End", help: "End the Dev Servers Nothing Has Used for an Hour") { model.endLeftovers(of: idle) }
         }
     }
 

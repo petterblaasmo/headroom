@@ -57,12 +57,26 @@ public enum Demo {
             mail,
             Cause(id: "proc:WindowServer", kind: .system, title: "WindowServer", detail: "macOS", anchorPID: 168, pids: [168],
                   repo: nil, agentName: nil, appPath: nil, footprint: gb + gb / 3, cpuPercent: 23, diskWritePerSec: 0),
-        ]
+        ] + small()
         let page = ProcessSample(pid: 901, ppid: 1, uid: getuid(), execName: "com.apple.WebKit.WebContent",
                                  path: "/System/Library/Frameworks/WebKit.framework/XPCServices/com.apple.WebKit.WebContent",
                                  responsiblePID: 900, footprint: gb, cpuPercent: 157, cpuTime: 123_400, age: 180_000)
         let findings = Detectors.findings(system: system, causes: causes, processes: [page])
         return Snapshot(system: system, causes: causes, findings: findings, topProcesses: [page], workloads: workloads(causes))
+    }
+
+    /// What every Mac has besides: a handful of small apps, and helpers and system processes by the dozen.
+    static func small() -> [Cause] {
+        func cause(_ id: String, _ kind: CauseKind, _ title: String, _ pid: Int32, _ memory: UInt64, path: String? = nil) -> Cause {
+            Cause(id: id, kind: kind, title: title, detail: "", anchorPID: pid, pids: [pid], repo: nil, agentName: nil,
+                  appPath: path, footprint: memory, cpuPercent: 0.5, diskWritePerSec: 0)
+        }
+        let apps: [(String, UInt64)] = [("Slack", gb * 7 / 10), ("Music", gb / 2), ("Notes", gb * 2 / 5), ("Calendar", gb * 3 / 10),
+                                        ("Terminal", gb * 3 / 10), ("Preview", gb / 5)]
+        return apps.enumerated().map { index, app in
+            cause("app:/Applications/\(app.0).app", .app, app.0, Int32(1_000 + index), app.1, path: "/Applications/\(app.0).app")
+        } + (0..<40).map { cause("proc:helper-\($0)", .other, "helper", Int32(2_000 + $0), gb * 3 / 100) }
+            + (0..<30).map { cause("proc:daemon-\($0)", .system, "daemon", Int32(3_000 + $0), gb / 40) }
     }
 
     /// The paused demo freezes this one.
@@ -91,8 +105,14 @@ public enum Demo {
             Cause(id: "app:/Applications/\(name).app", kind: .app, title: name, detail: "", anchorPID: pid, pids: [pid], repo: nil,
                   agentName: nil, appPath: "/Applications/\(name).app", footprint: memory, cpuPercent: 4, diskWritePerSec: 0)
         }
+        // Each agent has left a dev server up in its checkout: small one by one, and used a moment ago.
+        let servers = snapshot.causes.filter { $0.kind == .agent }.enumerated().map { index, agent in
+            Cause(id: "server:\(agent.repo?.root ?? agent.id)", kind: .server, title: "Dev server", detail: agent.detail,
+                  anchorPID: Int32(800 + index * 10), pids: [Int32(800 + index * 10)], repo: agent.repo, agentName: "claude",
+                  appPath: nil, footprint: gb * 2 / 5, cpuPercent: 1, diskWritePerSec: 0, agentPID: agent.anchorPID)
+        }
         snapshot.causes = [app("Xcode", 500, 4 * gb + gb * 3 / 5), app("Safari", 600, 2 * gb + gb * 3 / 5)]
-            + snapshot.causes.filter { $0.kind != .build && $0.kind != .browser }
+            + snapshot.causes.filter { $0.kind != .build && $0.kind != .browser } + servers
         snapshot.workloads = workloads(snapshot.causes)
         snapshot.findings = Detectors.findings(system: snapshot.system, causes: snapshot.causes, processes: [])
         return snapshot

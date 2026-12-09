@@ -181,3 +181,18 @@ private func snapshot(_ causes: [Cause]) -> Snapshot {
     timed = Workloads.timed([busy, idle], lastBusy: &lastBusy, now: start.addingTimeInterval(1_200))
     #expect(timed.map(\.quietFor) == [0, 300])
 }
+
+@Test func severalWorkloadsAreSummedUpByWhatTheyAre() {
+    let agent = Workload(id: "work:a", title: "shop", footprint: gb, cpuPercent: 9, agentIDs: ["agent:1"], buildIDs: ["build:2"],
+                         browserIDs: ["browser:3", "browser:4"], serverIDs: ["server:a"])
+    let server = Workload(id: "work:b", title: "blog", footprint: gb, cpuPercent: 0, serverIDs: ["server:b"], quietFor: 600)
+    let left = Workload(id: "work:c", title: "docs", footprint: gb, cpuPercent: 0, serverIDs: ["server:c", "server:d"], quietFor: 2 * 3_600)
+    let browser = Workload(id: "work:d", title: "Test browser", footprint: gb, cpuPercent: 0, browserIDs: ["browser:5"])
+    #expect(Workloads.summary(of: [agent, server]) == "1 agent, 1 build, 2 dev servers, 2 test browsers")
+    // Servers nothing has used for an hour are the ones to end, so they lead.
+    #expect(Workloads.summary(of: [agent, server, left]) == "2 dev servers idle for 2 h, 1 agent, 1 build, 2 dev servers, 2 test browsers")
+    #expect(Workloads.title(of: [agent, server], besideOthers: false) == "Agents and servers")
+    #expect(Workloads.title(of: [agent, server], besideOthers: true) == "Other agents and servers")
+    #expect(Workloads.title(of: [server, left, browser], besideOthers: false) == "Dev servers")
+    #expect(Workloads.title(of: [browser], besideOthers: true) == "Other test browsers")
+}
