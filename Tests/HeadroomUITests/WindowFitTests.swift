@@ -18,9 +18,9 @@ import Testing
         #expect(WindowFit.frame(of: window, fitting: 690.5)?.height == 691)
     }
 
-    @Test func growingIsLeftToTheSystem() {
+    @Test func aWindowThatIsTooShortGrowsDownwards() {
+        #expect(WindowFit.frame(of: window, fitting: 1_100) == NSRect(x: 1483, y: 188, width: 360, height: 1_100))
         #expect(WindowFit.frame(of: window, fitting: 961) == nil)
-        #expect(WindowFit.frame(of: window, fitting: 1_100) == nil)
     }
 
     @Test func contentThatHasNotBeenMeasuredChangesNothing() {
@@ -30,26 +30,63 @@ import Testing
 
 @MainActor
 @Suite struct MenuFitTests {
-    /// The whole chain in a window that is never shown, hosted the way a menu bar window hosts its content
-    /// (it may not be smaller than the content, but nothing makes it smaller): the menu measures itself,
-    /// and the window that is too tall comes down to it with its top edge where it was.
-    @Test func theMenuShrinksAWindowThatIsTooTall() async throws {
-        let model = AppModel()
-        model.loadDemo(calm: true)
+    /// The whole chain in a window that is never shown, hosted the way a menu bar window hosts its content:
+    /// it may not be smaller than the content asks, and nothing makes it smaller.
+    func hosted(_ model: AppModel, height: CGFloat) -> (NSWindow, NSHostingController<PopoverView>) {
         let host = NSHostingController(rootView: PopoverView(model: model))
         host.sizingOptions = [.minSize]
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 360, height: 1_200), styleMask: .borderless,
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 360, height: height), styleMask: .borderless,
                               backing: .buffered, defer: true)
         window.contentViewController = host
-        window.setFrame(NSRect(x: 100, y: 100, width: 360, height: 1_200), display: false)
-        for _ in 0..<20 where window.frame.height == 1_200 {
+        window.setFrame(NSRect(x: 100, y: 100, width: 360, height: height), display: false)
+        return (window, host)
+    }
+
+    /// Lays the window out until `done`, checking after every pass that the menu's top is the window's top.
+    func settle(_ window: NSWindow, until done: () -> Bool) async throws {
+        for _ in 0..<40 {
+            // A window that isn't on screen is never asked to draw, so ask.
             window.contentView?.layoutSubtreeIfNeeded()
-            try await Task.sleep(for: .milliseconds(50))
+            window.contentView?.display()
+            if let menu = fitView(in: window.contentView), menu.bounds.height > 0 {
+                #expect(menu.convert(menu.bounds, to: nil).maxY == window.contentView?.bounds.height)
+            }
+            if done() { return }
+            try await Task.sleep(for: .milliseconds(25))
         }
-        // The least height the menu can take is the height of what is in it.
-        let content = host.sizeThatFits(in: NSSize(width: 360, height: 0)).height
-        #expect(content > 300 && content < 1_000, "content \(content), window \(window.frame)")
-        #expect(window.frame.height == content.rounded(.up))
+    }
+
+    func fitView(in view: NSView?) -> WindowFitted.FitView? {
+        guard let view else { return nil }
+        if let found = view as? WindowFitted.FitView { return found }
+        return view.subviews.lazy.compactMap { self.fitView(in: $0) }.first
+    }
+
+    @Test func theWindowFollowsTheMenuBothWaysWithItsTopInPlace() async throws {
+        let model = AppModel()
+        model.loadDemo(calm: true)
+        let (window, host) = hosted(model, height: 1_200)
+        // Too tall to begin with: it comes down to the menu.
+        try await settle(window) { window.frame.height != 1_200 }
+        let overview = window.frame.height
+        #expect(overview > 300 && overview < 1_000)
+        #expect(window.frame.maxY == 1_300)
+        #expect(fitView(in: window.contentView)?.bounds.height.rounded(.up) == overview)
+
+        // The menu gets taller: the window grows downwards, and the menu never leaves the top on the way.
+        model.notice = Array(repeating: "A notice long enough to take several lines in the menu.", count: 4).joined(separator: " ")
+        host.rootView = PopoverView(model: model)
+        try await settle(window) { window.frame.height > overview }
+        let taller = window.frame.height
+        #expect(taller > overview + 30, "overview \(overview), taller \(taller), menu \(String(describing: fitView(in: window.contentView)?.frame))")
+        #expect(window.frame.maxY == 1_300)
+        #expect(fitView(in: window.contentView)?.bounds.height.rounded(.up) == taller)
+
+        // And back.
+        model.notice = nil
+        host.rootView = PopoverView(model: model)
+        try await settle(window) { window.frame.height < taller }
+        #expect(window.frame.height == overview)
         #expect(window.frame.maxY == 1_300)
     }
 }

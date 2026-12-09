@@ -2,67 +2,85 @@ import AppKit
 import HeadroomCore
 import SwiftUI
 
-/// Shrinks the menu's window when its content gets shorter. macOS grows the window to fit taller content and
-/// keeps its top edge while it does, but never shrinks it again: after Show fewer the menu floated in the
-/// middle of a window that was still as tall as the long list.
+/// Keeps the menu's window exactly as tall as the menu, with its top edge under the menu bar.
+///
+/// Left to itself macOS only ever grows the window, and a turn late: the taller menu is first laid out in the
+/// old window, centred, so everything jumps up for a frame before the window follows. And it never shrinks the
+/// window again, which left a shorter menu floating in the middle of it. So the menu holds its own least
+/// height at the window's, which keeps it at the top whatever the window is doing, and this resizes the
+/// window from the bottom edge the moment the menu's height changes.
 @MainActor
 enum WindowFit {
     /// The frame that fits content of `contentHeight` with the top edge where it is now, or nil when the
-    /// window isn't too tall. Growing is left to macOS.
+    /// window already fits.
     static func frame(of window: NSWindow, fitting contentHeight: CGFloat) -> NSRect? {
         let current = window.frame
         let content = NSRect(x: 0, y: 0, width: current.width, height: contentHeight.rounded(.up))
         let height = window.frameRect(forContentRect: content).height
-        guard contentHeight > 0, current.height - height > 0.5 else { return nil }
+        guard contentHeight > 0, abs(current.height - height) > 0.5 else { return nil }
         return NSRect(x: current.minX, y: current.maxY - height, width: current.width, height: height)
     }
 }
 
-/// Fits whichever window the view lands in to `contentHeight`, each time that changes.
+/// Sits behind the menu, so it is as tall as the menu is. Fits its window to itself and reports the
+/// window's height back.
 struct WindowFitted: NSViewRepresentable {
-    let contentHeight: CGFloat
+    let onWindowHeight: (CGFloat) -> Void
 
     func makeNSView(context: Context) -> FitView { FitView() }
 
     func updateNSView(_ view: FitView, context: Context) {
-        view.contentHeight = contentHeight
+        view.onWindowHeight = onWindowHeight
     }
 
     final class FitView: NSView {
-        var contentHeight: CGFloat = 0 {
-            didSet { if contentHeight != oldValue { fitSoon() } }
-        }
+        var onWindowHeight: ((CGFloat) -> Void)?
         private var observer: NSObjectProtocol?
+        private var fitting = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             if let observer { NotificationCenter.default.removeObserver(observer) }
             observer = nil
-            if FrameLog.enabled, let window {
-                observer = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window,
-                                                                  queue: nil) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.log("resize") }
+            guard let window else { return }
+            observer = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window,
+                                                              queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.log("resize")
+                    self?.report()
                 }
             }
-            fitSoon()
+            report()
+            fit()
         }
 
-        /// One turn of the run loop later: this is called from inside SwiftUI's update, where a window must not be resized.
-        private func fitSoon() {
-            DispatchQueue.main.async { [weak self] in self?.fit() }
+        /// Called while the menu is laid out, before anything is drawn: the window changes in the same frame.
+        override func setFrameSize(_ newSize: NSSize) {
+            let changed = newSize.height != frame.height
+            super.setFrameSize(newSize)
+            if changed { fit() }
         }
 
         private func fit() {
-            guard let window, let frame = WindowFit.frame(of: window, fitting: contentHeight) else { return }
-            log("fit to content \(Int(contentHeight))")
-            window.setFrame(frame, display: true)
+            guard !fitting, let window, let frame = WindowFit.frame(of: window, fitting: bounds.height) else { return }
+            fitting = true
+            defer { fitting = false }
+            log("fit")
+            window.setFrame(frame, display: false)
+        }
+
+        /// A turn of the run loop later: this is reached from inside SwiftUI's update, where state must not change.
+        private func report() {
+            guard let window else { return }
+            let height = window.contentRect(forFrameRect: window.frame).height
+            DispatchQueue.main.async { [weak self] in self?.onWindowHeight?(height) }
         }
 
         private func log(_ event: String) {
             guard FrameLog.enabled, let window else { return }
             let frame = window.frame
             FrameLog.write("\(event): y \(Int(frame.minY)) to \(Int(frame.maxY)), height \(Int(frame.height)), "
-                + "content \(Int(contentHeight)), visible \(window.isVisible)")
+                + "menu \(Int(bounds.height)), menu top \(Int(convert(bounds, to: nil).maxY)), visible \(window.isVisible)")
         }
     }
 }

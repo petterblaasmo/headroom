@@ -12,6 +12,7 @@ public struct PopoverView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isSnapshotRender) private var rendering
     @State private var contentHeight: CGFloat = 0
+    @State private var windowHeight: CGFloat?
 
     public init(model: AppModel, showsFooter: Bool = true) {
         self.model = model
@@ -31,6 +32,8 @@ public struct PopoverView: View {
         }
         .padding(Lun.space2)
         .frame(width: 360)
+        // Its own height whatever the window offers: offered less, text would squeeze instead of running off.
+        .fixedSize(horizontal: false, vertical: true)
         .background(model.slowSince == nil ? Lun.tintCalm : Lun.tintSlow)
         .foregroundStyle(Lun.ink)
         .tint(Lun.ink)
@@ -41,11 +44,11 @@ public struct PopoverView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
         }
-        // Show fewer, a shorter page, a cleared answer: macOS doesn't shrink the menu's window by itself.
-        // Until it has been shrunk to the measured height, the content keeps to the top of it.
-        .background { if !rendering { WindowFitted(contentHeight: contentHeight) } }
+        // Show all, Show fewer, another page: the window is fitted to the menu (see WindowFit), and the menu
+        // keeps to the top of it while the two differ.
+        .background { if !rendering { WindowFitted { windowHeight = $0 } } }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
-        .frame(maxHeight: rendering ? nil : .infinity, alignment: .top)
+        .frame(minHeight: heldHeight, maxHeight: rendering ? nil : .infinity, alignment: .top)
         .animation(reduceMotion ? nil : Lun.settle, value: model.toast)
         .animation(reduceMotion ? nil : Lun.glide, value: model.slowSince == nil)
         .onExitCommand { if model.page != .overview { model.page = .overview } }
@@ -53,6 +56,13 @@ public struct PopoverView: View {
         .onDisappear { if model.cleaning == nil && !model.isAsking { model.page = .overview } }
         // The copy is English; keep dates and numbers from switching to the system language.
         .environment(\.locale, Locale(identifier: "en_GB"))
+    }
+
+    /// The least height the menu asks of its window: never more than the window has, so a menu that has just
+    /// grown stays at the top and runs off the bottom until the window has grown too, instead of being centred.
+    private var heldHeight: CGFloat? {
+        guard !rendering, contentHeight > 0, let windowHeight else { return nil }
+        return min(contentHeight, windowHeight)
     }
 
     @ViewBuilder private var overview: some View {
