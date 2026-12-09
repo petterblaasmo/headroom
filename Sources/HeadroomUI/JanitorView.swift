@@ -16,7 +16,7 @@ struct DiskRow: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Free up space")
                         .font(.callout.weight(.medium))
-                    Text(caption)
+                    caption
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -37,11 +37,12 @@ struct DiskRow: View {
         .buttonStyle(.plain)
     }
 
-    private var caption: String {
-        if model.isScanning { return "Scanning…" }
-        guard let report = model.diskReport else { return "Find finished worktrees, build output and caches" }
-        let scanned = report.scannedAt.formatted(.relative(presentation: .named))
-        return report.bytes(.safe) > 0 ? "Safe to remove · scanned \(scanned)" : "Nothing to remove · scanned \(scanned)"
+    /// A Text, not a String, so the date follows the view's English locale rather than the system's.
+    private var caption: Text {
+        if model.isScanning { return Text("Scanning…") }
+        guard let report = model.diskReport else { return Text("Find finished worktrees, build output and caches") }
+        let status = report.bytes(.safe) > 0 ? "Safe to remove" : "Nothing to remove"
+        return Text("\(status) · scanned \(report.scannedAt, format: .relative(presentation: .named))")
     }
 }
 
