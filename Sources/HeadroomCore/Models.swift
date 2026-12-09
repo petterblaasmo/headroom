@@ -54,6 +54,32 @@ public struct SystemStats: Codable, Sendable {
     public var diskFree: UInt64
     public var diskTotal: UInt64
 
+    public init(timestamp: Date, cores: Int, physicalMemory: UInt64, usedMemory: UInt64, appMemory: UInt64, wiredMemory: UInt64, compressedMemory: UInt64, cachedFiles: UInt64, freeMemoryPercent: Int, pressure: MemoryPressure, swapUsed: UInt64, swapTotal: UInt64, swapInPerSec: Double, swapOutPerSec: Double, cpuUser: Double, cpuSystem: Double, loadAverage: Double, diskReadPerSec: Double, diskWritePerSec: Double, diskWrittenSinceBoot: UInt64, uptime: TimeInterval, diskFree: UInt64, diskTotal: UInt64) {
+        self.timestamp = timestamp
+        self.cores = cores
+        self.physicalMemory = physicalMemory
+        self.usedMemory = usedMemory
+        self.appMemory = appMemory
+        self.wiredMemory = wiredMemory
+        self.compressedMemory = compressedMemory
+        self.cachedFiles = cachedFiles
+        self.freeMemoryPercent = freeMemoryPercent
+        self.pressure = pressure
+        self.swapUsed = swapUsed
+        self.swapTotal = swapTotal
+        self.swapInPerSec = swapInPerSec
+        self.swapOutPerSec = swapOutPerSec
+        self.cpuUser = cpuUser
+        self.cpuSystem = cpuSystem
+        self.loadAverage = loadAverage
+        self.diskReadPerSec = diskReadPerSec
+        self.diskWritePerSec = diskWritePerSec
+        self.diskWrittenSinceBoot = diskWrittenSinceBoot
+        self.uptime = uptime
+        self.diskFree = diskFree
+        self.diskTotal = diskTotal
+    }
+
     public var swapPerSec: Double { swapInPerSec + swapOutPerSec }
     public var swapFraction: Double { swapTotal == 0 ? 0 : Double(swapUsed) / Double(swapTotal) }
     public var diskFreeFraction: Double { diskTotal == 0 ? 1 : Double(diskFree) / Double(diskTotal) }
@@ -142,6 +168,21 @@ public struct Cause: Codable, Sendable, Identifiable, Hashable {
     public var cpuPercent: Double
     public var diskWritePerSec: Double
 
+    public init(id: String, kind: CauseKind, title: String, detail: String, anchorPID: Int32, pids: [Int32], repo: RepoInfo?, agentName: String?, appPath: String?, footprint: UInt64, cpuPercent: Double, diskWritePerSec: Double) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.detail = detail
+        self.anchorPID = anchorPID
+        self.pids = pids
+        self.repo = repo
+        self.agentName = agentName
+        self.appPath = appPath
+        self.footprint = footprint
+        self.cpuPercent = cpuPercent
+        self.diskWritePerSec = diskWritePerSec
+    }
+
     public var processCount: Int { pids.count }
     /// Kernel and other users' processes can't be paused or killed from a user app.
     public var isControllable: Bool { kind != .system }
@@ -191,6 +232,13 @@ public struct Snapshot: Codable, Sendable {
     public var findings: [Finding]
     /// The heaviest processes, kept for drill-down and for the AI prompt.
     public var topProcesses: [ProcessSample]
+
+    public init(system: SystemStats, causes: [Cause], findings: [Finding], topProcesses: [ProcessSample]) {
+        self.system = system
+        self.causes = causes
+        self.findings = findings
+        self.topProcesses = topProcesses
+    }
 
     public var severity: Severity { findings.map(\.severity).max() ?? .ok }
     public var builds: [Cause] { causes.filter { $0.kind == .build } }

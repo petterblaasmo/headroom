@@ -35,10 +35,16 @@ public enum Detectors {
             if system.cpuSystem > 0.3 {
                 detail += " The kernel is using \(Format.percent(system.cpuSystem)) of the CPU moving memory around."
             }
-            let heaviest = causes.filter(\.isControllable).prefix(3)
+            // Never suggest quitting the app that hosts coding agents (T3 Code, a terminal): that kills their work.
+            let byPID = Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
+            let hostIDs = Set(causes.filter { $0.kind == .agent }.compactMap { agent in
+                byPID[agent.anchorPID].flatMap { causeByPID[$0.ppid]?.id }
+            })
+            let heaviest = causes.filter { $0.isControllable && !hostIDs.contains($0.id) }.prefix(3)
+            // When builds are the problem, the build-storm finding carries the actions.
+            let actions = builds.count >= thresholds.maxConcurrentBuilds ? [] : heaviest.prefix(1).flatMap { pauseOrQuit($0) }
             findings.append(Finding(id: "memory", severity: severity, title: title, detail: detail,
-                                    causeIDs: heaviest.map(\.id),
-                                    actions: heaviest.prefix(1).flatMap { pauseOrQuit($0) }))
+                                    causeIDs: heaviest.map(\.id), actions: actions))
         } else if system.swapFraction >= thresholds.swapFractionWarning {
             findings.append(Finding(id: "swap-full", severity: .info,
                                     title: "Swap is \(Format.percent(system.swapFraction)) full",
@@ -50,16 +56,15 @@ public enum Detectors {
             let total = builds.reduce(UInt64(0)) { $0 + $1.footprint }
             let fromAgents = builds.filter { $0.agentName != nil }.count
             let severity: Severity = builds.count > thresholds.maxConcurrentBuilds || system.pressure != .normal ? .critical : .warning
-            let list = builds.prefix(4).map { "\($0.title) (\($0.detail))" }.joined(separator: "; ")
-            let who = fromAgents > 0 ? " \(fromAgents) started by coding agents." : ""
+            let who = fromAgents > 0 ? " \(fromAgents) were started by coding agents." : ""
             // Suggest pausing the youngest builds and letting the oldest finish.
             let pausable = builds.sorted { $0.anchorPID > $1.anchorPID }.prefix(builds.count - 1)
             findings.append(Finding(
                 id: "build-storm", severity: severity,
                 title: "\(builds.count) builds running at once",
-                detail: "They use \(Format.bytes(total)) together.\(who) \(list).",
+                detail: "They use \(Format.bytes(total)) together.\(who) Each one compiles with every core, so they fight over memory.",
                 causeIDs: builds.map(\.id),
-                actions: pausable.map { SuggestedAction(kind: .pause, causeID: $0.id, label: "Pause \($0.detail.isEmpty ? $0.title : $0.detail)") }
+                actions: pausable.map { SuggestedAction(kind: .pause, causeID: $0.id, label: pauseLabel($0)) }
             ))
         }
 
@@ -115,6 +120,11 @@ public enum Detectors {
         if name.contains("WebKit.Networking") { return "\(cause.title)'s network process" }
         if name.contains("WebKit.GPU") { return "\(cause.title)'s graphics process" }
         return "\(name) (\(cause.title))"
+    }
+
+    static func pauseLabel(_ build: Cause) -> String {
+        guard let branch = build.repo?.shortName else { return "Pause \(build.title)" }
+        return build.title.contains("index") ? "Pause indexing (\(branch))" : "Pause \(branch)"
     }
 
     static func pauseOrQuit(_ cause: Cause) -> [SuggestedAction] {

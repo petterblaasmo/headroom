@@ -37,7 +37,7 @@ func build(_ pid: Int32, memory: UInt64 = 4 * gb, agent: String? = "claude") -> 
     let storm = try #require(findings.first { $0.id == "build-storm" })
     #expect(storm.severity == .critical)
     #expect(storm.title == "4 builds running at once")
-    #expect(storm.detail.contains("4 started by coding agents"))
+    #expect(storm.detail.contains("4 were started by coding agents"))
     // Keep the oldest build running, suggest pausing the rest.
     #expect(storm.actions.compactMap(\.causeID) == ["build:400", "build:300", "build:200"])
 }
@@ -71,4 +71,16 @@ func build(_ pid: Int32, memory: UInt64 = 4 * gb, agent: String? = "claude") -> 
     let findings = Detectors.findings(system: stats(diskFree: 60 * gb, written: 4_100 * gb, uptime: 2 * 86_400), causes: [], processes: [])
     #expect(findings.contains { $0.id == "disk-space" && $0.severity == .critical })
     #expect(findings.contains { $0.id == "ssd-wear" })
+}
+
+@Test func neverSuggestsQuittingTheAppThatHostsAgents() throws {
+    let host = Cause(id: "app:/Applications/T3 Code.app", kind: .app, title: "T3 Code", detail: "", anchorPID: 10, pids: [10, 11],
+                     repo: nil, agentName: nil, appPath: "/Applications/T3 Code.app", footprint: 8 * gb, cpuPercent: 20, diskWritePerSec: 0)
+    let agent = Cause(id: "agent:20", kind: .agent, title: "Claude agent", detail: "", anchorPID: 20, pids: [20], repo: nil,
+                      agentName: "claude", appPath: nil, footprint: gb / 2, cpuPercent: 5, diskWritePerSec: 0)
+    let processes = [ProcessSample(pid: 11, ppid: 10, execName: "T3 Code Helper"), ProcessSample(pid: 20, ppid: 11, execName: "claude")]
+    let findings = Detectors.findings(system: stats(pressure: .critical), causes: [host, agent], processes: processes)
+    let memory = try #require(findings.first { $0.id == "memory" })
+    #expect(!memory.causeIDs.contains(host.id))
+    #expect(!memory.actions.contains { $0.kind == .quitApp })
 }
