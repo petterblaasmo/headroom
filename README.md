@@ -2,8 +2,8 @@
 
 Menu bar app that explains why your Mac is slow, with AI, and keeps coding agents from swamping it.
 
-- **Why is it slow?** Groups processes the way you'd name them ("Swift build · my-app · feat/search · claude agent"), flags swapping, build storms, runaway processes, low disk and SSD wear, and lets you pause, resume or end them.
-- **Explain** asks Claude to read the numbers and say what to do. Automatic when things turn critical.
+- **Slowdowns** are noticed as they start: when memory runs short for a minute, Claude says why in one sentence and a notification offers the fix (pause a build, quit an app).
+- **Today** lists every slow moment with its reason, so "why was it slow earlier?" is answered before you ask.
 - **Build gate** is a Claude Code hook that queues agents' heavy builds when the Mac is full (default: 2 at a time).
 - **Free up space** finds finished worktrees, idle build output, Xcode leftovers, simulators and caches, and removes what you pick.
 - **Ask** answers questions like "why was it slow at two?" from two weeks of minute-by-minute history.
@@ -24,7 +24,7 @@ Claude is reached through your Claude Code login. `headroom set-key` stores an A
 | `headroom status [--json]` | What is slowing the Mac down right now |
 | `headroom explain` | Claude's diagnosis and suggested actions |
 | `headroom ask "why was it slow at two?"` | Answer from the recorded history |
-| `headroom history [--hours N]` | The minute history the app recorded |
+| `headroom history [--hours N]` | The minute history the app recorded, and its slow moments |
 | `headroom disk [--advise]` | Scan for space to free, optionally with Claude's picks |
 | `headroom clean PATH… \| --safe [--yes]` | Remove items from the last scan (dry run without `--yes`) |
 | `headroom gate-status` | Build slots, reservations and waiting agents |
