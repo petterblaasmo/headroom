@@ -17,6 +17,16 @@ import Testing
         #expect(!SlowMoments.isSlow(row(0, swap: 8)))
     }
 
+    @Test func liveWindowNeedsPressureForHalfTheMinuteOrSteadySwapping() {
+        func stats(_ pressure: MemoryPressure, swapMB: Double = 0) -> SystemStats {
+            HeadroomCoreTests.stats(pressure: pressure, swapRate: swapMB * 1_048_576)
+        }
+        #expect(!SlowMoments.isSlow(window: []))
+        #expect(!SlowMoments.isSlow(window: [stats(.warning)] + Array(repeating: stats(.normal), count: 19)))
+        #expect(SlowMoments.isSlow(window: Array(repeating: stats(.warning), count: 10) + Array(repeating: stats(.normal), count: 10)))
+        #expect(SlowMoments.isSlow(window: Array(repeating: stats(.normal, swapMB: 25), count: 20)))
+    }
+
     @Test func joinsShortGapsAndDropsBlips() {
         let rows = [
             row(0, swap: 30),                       // a single slow minute: a blip

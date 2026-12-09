@@ -43,6 +43,15 @@ public enum SlowMoments {
         row.pressure >= 1 || row.swapMBps >= 20
     }
 
+    /// The live test over the last minute of samples: memory pressure for at least half of it,
+    /// or swapping at 20 MB/s on average.
+    public static func isSlow(window: [SystemStats]) -> Bool {
+        guard !window.isEmpty else { return false }
+        let pressured = window.filter { $0.pressure != .normal }.count
+        let swap = window.map(\.swapPerSec).reduce(0, +) / Double(window.count)
+        return pressured * 2 >= window.count || swap >= 20 * 1_048_576
+    }
+
     /// Joins slow minutes into moments and drops single slow minutes, which are blips rather than lag.
     public static func detect(_ rows: [MinuteRow], reasons: [MomentReason] = [], now: Date = Date(),
                               minimumMinutes: Int = 2) -> [SlowMoment] {

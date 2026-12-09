@@ -12,9 +12,12 @@ extension AppModel {
             minuteSnapshots.removeAll()
             let prune = Date().timeIntervalSince(lastPrune) > 3_600
             if prune { lastPrune = Date() }
-            Task.detached(priority: .utility) {
+            let today = Calendar.current.startOfDay(for: Date())
+            Task.detached(priority: .utility) { [self] in
                 if let row { history.record(row) }
                 if prune { history.prune() }
+                let moments = history.moments(since: today)
+                await MainActor.run { self.moments = moments }
             }
         }
         minuteSnapshots.append(snapshot)

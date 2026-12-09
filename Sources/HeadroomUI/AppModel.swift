@@ -2,7 +2,6 @@ import AppKit
 import Foundation
 import HeadroomCore
 import Observation
-import UserNotifications
 
 extension String {
     var abbreviatingWithTildeInPath: String { (self as NSString).abbreviatingWithTildeInPath }
@@ -65,6 +64,15 @@ public final class AppModel {
     public internal(set) var askTurns: [AskTurn] = []
     public internal(set) var isAsking = false
     public var askDraft = ""
+    // Slowdowns; the logic is in AppModel+Slowdowns.swift.
+    /// When the current slowdown began, or nil while the Mac keeps up.
+    public internal(set) var slowSince: Date?
+    /// Today's slow moments, oldest first.
+    public internal(set) var moments: [SlowMoment] = []
+    @ObservationIgnored var recent: [Snapshot] = []
+    @ObservationIgnored var notificationAction: SuggestedAction?
+    @ObservationIgnored var notifiedSlowdown: Date?
+    @ObservationIgnored var notificationHandler: NotificationHandler?
 
     private let monitor: Monitor
     private var loop: Task<Void, Never>?
@@ -111,6 +119,8 @@ public final class AppModel {
 
     public func start(interval: Duration = .seconds(3)) {
         guard loop == nil else { return }
+        startNotifications()
+        refreshMoments()
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.refresh()
@@ -151,6 +161,7 @@ public final class AppModel {
                 diagnosisTargets = []
             }
         }
+        trackSlowdown(next)
         considerAutoExplain(next)
         considerDiskScan(next)
         recordMinute(next)
@@ -175,36 +186,32 @@ public final class AppModel {
             diagnosis = result
             diagnosisActions = result.validated(against: self.snapshot ?? snapshot)
             diagnosisTargets = result.targets(in: self.snapshot ?? snapshot)
-            if automatic { notify(result) }
+            remember(result)
+            if automatic { notifySlowdown(result.headline, action: diagnosisActions.first) }
         } catch {
             diagnosisError = error.localizedDescription
         }
     }
 
+    /// Asks Claude once when a slowdown starts, and again if it drags on for 15 minutes with a different cause.
     private func considerAutoExplain(_ snapshot: Snapshot) {
-        guard autoExplain, isBundled, snapshot.severity == .critical, !isDiagnosing else { return }
-        let findings = Set(snapshot.findings.filter { $0.severity >= .warning }.map(\.id))
+        guard autoExplain, isBundled, let slowSince, !isDiagnosing else { return }
+        let warnings = snapshot.findings.filter { $0.severity >= .warning }
+        guard DiagnosisService.backend() != nil else {
+            notifySlowdown(warnings.first?.title ?? "Memory is running low.", action: warnings.first?.actions.first)
+            return
+        }
+        let findings = Set(warnings.map(\.id))
         let now = Date()
         if let last = lastAutoExplain {
             let elapsed = now.timeIntervalSince(last)
-            // Re-ask after 15 minutes, or after 3 if the problem itself changed.
-            guard elapsed > 900 || (elapsed > 180 && findings != lastAutoFindings) else { return }
+            let askedThisTime = last >= slowSince
+            // At most every 10 minutes, so a Mac that keeps tipping over doesn't ask Claude each time.
+            guard (!askedThisTime && elapsed > 600) || (elapsed > 900 && findings != lastAutoFindings) else { return }
         }
         lastAutoExplain = now
         lastAutoFindings = findings
         Task { await explain(automatic: true) }
-    }
-
-    private func notify(_ diagnosis: Diagnosis) {
-        guard isBundled else { return }
-        let content = UNMutableNotificationContent()
-        content.title = diagnosis.headline
-        content.body = diagnosis.explanation
-        Task {
-            let center = UNUserNotificationCenter.current()
-            guard (try? await center.requestAuthorization(options: [.alert])) == true else { return }
-            try? await center.add(UNNotificationRequest(identifier: "diagnosis", content: content, trigger: nil))
-        }
     }
 
     /// For screenshots and previews.
