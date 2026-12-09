@@ -10,6 +10,9 @@ public struct HeadroomSettings: Codable, Sendable, Equatable {
     /// Folders whose git repos the disk janitor looks at. Nil means ~/Developer and the like, plus
     /// wherever the repos behind T3 Code's worktrees live. Optional so older settings files still decode.
     public var scanRoots: [String]?
+    /// Whether Headroom pauses agents' builds by itself when memory runs short. Nil means yes.
+    /// Optional so older settings files still decode.
+    public var autoRelief: Bool?
 
     public init() {}
 
@@ -32,6 +35,8 @@ public struct HeadroomSettings: Codable, Sendable, Equatable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(self).write(to: Self.file, options: .atomic)
     }
+
+    public var stepsIn: Bool { autoRelief ?? true }
 
     public var thresholds: Thresholds {
         var thresholds = Thresholds()

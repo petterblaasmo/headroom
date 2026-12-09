@@ -32,10 +32,18 @@ struct HeadroomApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
+    private var terminations: DispatchSourceSignal?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Also keeps an unbundled `swift run` out of the Dock.
         NSApp.setActivationPolicy(.accessory)
+        // `kill` and a reinstall end the app with SIGTERM, which would skip applicationWillTerminate and
+        // leave whatever is paused frozen. Quitting the ordinary way lets it all go first.
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+        source.resume()
+        terminations = source
         model.start()
     }
 

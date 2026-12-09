@@ -49,17 +49,22 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
     /// Nothing but leftovers: no agent is around to miss them.
     public var isLeftover: Bool { agentIDs.isEmpty && !leftoverIDs.isEmpty }
 
-    /// One line on what is going on: "Build, 4 test browsers", "Idle for 2 h · dev server", "Paused · build".
+    private func count(_ ids: [String], _ one: String) -> String? {
+        ids.isEmpty ? nil : ids.count == 1 ? one : "\(ids.count) \(one)s"
+    }
+
+    /// The builds and test browsers by number: "build, 4 test browsers".
+    public var toolsLine: String {
+        [count(buildIDs, "build"), count(browserIDs, "test browser")].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// One line on what is going on: "Build, 4 test browsers", "Idle for 2 h · dev server", "Paused 40 s ago · build".
     /// While it works, what it runs says so already; the state is only named when it is not the usual one.
-    public func summary(paused: Bool = false) -> String {
-        func count(_ ids: [String], _ one: String) -> String? {
-            ids.isEmpty ? nil : ids.count == 1 ? one : "\(ids.count) \(one)s"
-        }
-        let things = [count(buildIDs, "build"), count(browserIDs, "test browser"), count(serverIDs, "dev server")]
-            .compactMap { $0 }.joined(separator: ", ")
+    public func summary(pausedFor: TimeInterval? = nil) -> String {
+        let things = [toolsLine, count(serverIDs, "dev server") ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
         var state: String?
-        if paused {
-            state = "Paused"
+        if let pausedFor {
+            state = pausedFor < 10 ? "Paused just now" : "Paused \(Format.duration(pausedFor)) ago"
         } else if quietFor >= 300 {
             state = "Idle for \(Format.minutes(quietFor))"
         } else if things.isEmpty {
@@ -126,14 +131,29 @@ public enum Workloads {
     }
 }
 
+public enum PauseScope: Sendable {
+    /// Builds and test browsers: what Headroom freezes on its own.
+    case tools
+    /// Those, the commands the agent is running and its dev servers: what a person asks for with Pause.
+    case everything
+}
+
 extension Snapshot {
-    /// The processes to freeze for a pause of `workload`: its builds, its test browsers and the commands its agent
-    /// is running. Never the agent or its helpers, which would lose the session, and a dev server only when
-    /// `servers` is set, because someone may have its page open.
-    public func pausable(_ workload: Workload, servers: Bool) -> [Int32] {
-        let ids = workload.buildIDs + workload.browserIDs + (servers ? workload.serverIDs : [])
-        let tasks = workload.agentIDs.flatMap { cause($0)?.taskPIDs ?? [] }
-        return Array(Set(ids.flatMap { cause($0)?.pids ?? [] } + tasks)).sorted()
+    /// The processes to freeze for a pause of `workload`. Never the agent or its helpers, which would lose
+    /// the session; and a dev server or a running command only when a person asks, because someone may have
+    /// the server's page open and a command may not take kindly to standing still.
+    public func pausable(_ workload: Workload, _ scope: PauseScope) -> [Int32] {
+        var pids = (workload.buildIDs + workload.browserIDs).flatMap { cause($0)?.pids ?? [] }
+        if scope == .everything {
+            pids += workload.serverIDs.flatMap { cause($0)?.pids ?? [] }
+            pids += workload.agentIDs.flatMap { cause($0)?.taskPIDs ?? [] }
+        }
+        return Array(Set(pids)).sorted()
+    }
+
+    /// The memory a workload's builds and test browsers hold.
+    public func toolBytes(_ workload: Workload) -> UInt64 {
+        (workload.buildIDs + workload.browserIDs).reduce(0) { $0 + (cause($1)?.footprint ?? 0) }
     }
 
     /// The processes behind a workload's leftovers.

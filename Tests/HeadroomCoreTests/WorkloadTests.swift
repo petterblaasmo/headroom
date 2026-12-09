@@ -110,7 +110,9 @@ private func snapshot(_ causes: [Cause]) -> Snapshot {
     #expect(work.serverIDs == ["server:\(site)"])
     #expect(work.footprint == webTree().filter { $0.pid >= 200 && $0.pid < 300 }.reduce(0) { $0 + $1.footprint })
     #expect(work.summary() == "2 test browsers, dev server")
-    #expect(work.summary(paused: true) == "Paused · 2 test browsers, dev server")
+    #expect(work.summary(pausedFor: 40) == "Paused 40 s ago · 2 test browsers, dev server")
+    #expect(work.summary(pausedFor: 3) == "Paused just now · 2 test browsers, dev server")
+    #expect(work.toolsLine == "2 test browsers")
     // The host app is no workload, and the orphan is one of its own.
     #expect(snapshot.workloads.map(\.id).sorted() == ["work:\(other)", "work:\(site)"])
     #expect(snapshot.workload("work:\(other)")?.summary() == "Dev server")
@@ -119,9 +121,10 @@ private func snapshot(_ causes: [Cause]) -> Snapshot {
 @Test func aPauseNeverTouchesTheAgentItself() throws {
     let snapshot = snapshot(causes())
     let work = try #require(snapshot.workload("work:\(site)"))
-    // Browsers and the test run, and the dev server only when asked.
-    #expect(snapshot.pausable(work, servers: false) == [211, 220, 221, 230, 231])
-    #expect(snapshot.pausable(work, servers: true) == [211, 220, 221, 230, 231, 241, 242, 243])
+    // By itself Headroom freezes the browsers; the test run and the dev server only when a person asks.
+    #expect(snapshot.pausable(work, .tools) == [220, 221, 230, 231])
+    #expect(snapshot.pausable(work, .everything) == [211, 220, 221, 230, 231, 241, 242, 243])
+    #expect(snapshot.toolBytes(work) == gb / 8 + gb / 4 + gb / 16 + gb / 4)
 }
 
 @Test func buildsBelongToTheAgentsCheckoutWhereverTheyRun() throws {

@@ -34,7 +34,7 @@ public struct PopoverView: View {
         .frame(width: 360)
         // Its own height whatever the window offers: offered less, text would squeeze instead of running off.
         .fixedSize(horizontal: false, vertical: true)
-        .background(model.slowSince == nil ? Lun.tintCalm : Lun.tintSlow)
+        .background(strained ? Lun.tintSlow : Lun.tintCalm)
         .foregroundStyle(Lun.ink)
         .tint(Lun.ink)
         .overlay(alignment: .bottom) {
@@ -50,13 +50,16 @@ public struct PopoverView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         .frame(minHeight: heldHeight, maxHeight: rendering ? nil : .infinity, alignment: .top)
         .animation(reduceMotion ? nil : Lun.settle, value: model.toast)
-        .animation(reduceMotion ? nil : Lun.glide, value: model.slowSince == nil)
+        .animation(reduceMotion ? nil : Lun.glide, value: strained)
         .onExitCommand { if model.page != .overview { model.page = .overview } }
         // Opening the menu again starts from the overview, unless something is still running on another page.
         .onDisappear { if model.cleaning == nil && !model.isAsking { model.page = .overview } }
         // The copy is English; keep dates and numbers from switching to the system language.
         .environment(\.locale, Locale(identifier: "en_GB"))
     }
+
+    /// Slow, or kept from it by something Headroom has paused: either way the menu turns warm.
+    private var strained: Bool { model.slowSince != nil || !model.holds.isEmpty }
 
     /// The least height the menu asks of its window: never more than the window has, so a menu that has just
     /// grown stays at the top and runs off the bottom until the window has grown too, instead of being centred.
@@ -123,6 +126,9 @@ struct Hero: View {
                             .foregroundStyle(Lun.unsafe)
                         Spacer()
                         ClaudeControl(model: model)
+                    } else if !model.holds.isEmpty {
+                        Circle().fill(Lun.slow).frame(width: 6, height: 6)
+                        Text("Making room").foregroundStyle(Lun.muted)
                     } else {
                         Text("Keeping up").foregroundStyle(Lun.muted)
                     }
@@ -141,6 +147,17 @@ struct Hero: View {
                         .foregroundStyle(Lun.muted)
                 }
                 .animation(reduceMotion ? nil : Lun.quick, value: headroom)
+            }
+            if let hold = model.holds.first {
+                // What Headroom did about it comes before why it was needed.
+                VStack(alignment: .leading, spacing: Lun.space1) {
+                    Text(model.holds.count == 1 ? "Paused \(hold.title)" : "Paused \(model.holds.count) agents’ work")
+                        .font(Lun.title3)
+                    Text(model.holds.count == 1 ? hold.sentence : together)
+                        .font(Lun.callout)
+                        .foregroundStyle(Lun.muted)
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
             if model.slowSince != nil {
                 Text(headline)
@@ -167,6 +184,11 @@ struct Hero: View {
     }
 
     private var warnings: [Finding] { snapshot.findings.filter { $0.severity >= .warning } }
+
+    private var together: String {
+        let bytes = model.holds.reduce(0) { $0 + $1.bytes }
+        return "Together they held \(Format.bytes(bytes)). They carry on one at a time when there is room."
+    }
 
     private var headline: String {
         model.diagnosis?.headline ?? warnings.first?.title ?? "Memory is running low"
@@ -347,6 +369,7 @@ struct SettingsMenu: View {
             IconLabel(symbol: "gearshape").foregroundStyle(Lun.muted)
         } else {
             Menu {
+                Toggle("Make Room Automatically", isOn: Binding { model.settings.stepsIn } set: { model.settings.autoRelief = $0 })
                 Toggle("Explain Slowdowns Automatically", isOn: $model.autoExplain)
                 Button("Free Up Space…") { model.page = .disk }
                 Divider()

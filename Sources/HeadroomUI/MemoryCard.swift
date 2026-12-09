@@ -111,7 +111,7 @@ struct MemoryCard: View {
     private func work(_ entry: inout Entry, _ workload: Workload) {
         let paused = model.isPaused(workload)
         entry.paused = paused
-        entry.line = workload.summary(paused: paused)
+        entry.line = workload.summary(pausedFor: model.pausedFor(workload))
         if paused {
             entry.act = Act(label: "Resume", filled: true, help: "Let It Carry On") { model.resume(workload) }
         } else if !workload.leftoverIDs.isEmpty {

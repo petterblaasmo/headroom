@@ -243,7 +243,12 @@ extension AppModel {
             apply(Demo.snapshot())
             slowSince = Date().addingTimeInterval(-4 * 60)
             setDiagnosis(Demo.diagnosis)
-            if paused { setDemoPaused(Demo.pausedWorkload) }
+            if paused {
+                // As if Headroom had stepped in 40 seconds ago.
+                setDemoPaused(Demo.pausedWorkload)
+                holds = [Relief.Hold(id: Demo.pausedWorkload, title: "my-app · fix/login-redirect", parts: "build", pids: [],
+                                     bytes: 3 * Demo.gb + Demo.gb * 4 / 5, since: Date().addingTimeInterval(-40))]
+            }
         }
         setDemoGate()
         let report = Demo.diskReport()

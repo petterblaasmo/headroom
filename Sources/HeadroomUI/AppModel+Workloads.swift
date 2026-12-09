@@ -13,17 +13,18 @@ extension AppModel {
 
     /// Whether there is anything in the workload to freeze.
     public func canPause(_ workload: Workload) -> Bool {
-        !(snapshot?.pausable(workload, servers: true).isEmpty ?? true)
+        !(snapshot?.pausable(workload, .everything).isEmpty ?? true)
     }
 
     /// Freezes what the workload is running. Its agent keeps its session and waits for the commands to finish.
     public func pause(_ workload: Workload) {
         guard let snapshot else { return }
-        let pids = snapshot.pausable(workload, servers: true)
+        let pids = snapshot.pausable(workload, .everything)
         guard !pids.isEmpty else { return }
         notice = nil
         let failed = ProcessControl.pause(pids)
         paused[workload.id] = pids
+        pausedSince[workload.id] = Date()
         // The row says it worked; only a failure needs words.
         if !failed.isEmpty { notice = "Couldn’t pause \(failed.count) of \(pids.count) processes." }
         Task { await refresh() }
@@ -31,8 +32,13 @@ extension AppModel {
 
     public func resume(_ workload: Workload) {
         guard let pids = paused[workload.id] else { return }
-        ProcessControl.resume(pids)
-        paused[workload.id] = nil
+        if holds.contains(where: { $0.id == workload.id }) {
+            letGo(workload.id)
+        } else {
+            ProcessControl.resume(pids)
+            paused[workload.id] = nil
+            pausedSince[workload.id] = nil
+        }
         show(toast: "\(workload.project) resumed")
         Task { await refresh() }
     }

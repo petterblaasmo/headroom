@@ -75,6 +75,33 @@ extension MemoryPressure {
     }
 }
 
+/// Something Headroom did by itself, kept so the day can be summed up.
+public struct HistoryEvent: Sendable, Equatable {
+    public enum Kind: String, Sendable {
+        /// Froze an agent's work to make room. `seconds` is how long, `bytes` the memory it held.
+        case pause
+        /// The build gate kept a build waiting for `seconds`.
+        case hold
+        /// Removed `bytes` from the disk.
+        case freed
+    }
+
+    public var at: Date
+    public var kind: Kind
+    /// What it was done to: "my-app · feat/search".
+    public var subject: String
+    public var seconds: TimeInterval
+    public var bytes: UInt64
+
+    public init(at: Date, kind: Kind, subject: String, seconds: TimeInterval = 0, bytes: UInt64 = 0) {
+        self.at = at
+        self.kind = kind
+        self.subject = subject
+        self.seconds = seconds
+        self.bytes = bytes
+    }
+}
+
 /// Two weeks of minute rows in SQLite, so Claude can answer "why was it slow at two?" after the fact.
 public final class History: @unchecked Sendable {
     public static var file: URL { HeadroomSettings.directory.appendingPathComponent("history.sqlite") }
@@ -103,6 +130,11 @@ public final class History: @unchecked Sendable {
         )
         """)
         execute("CREATE TABLE IF NOT EXISTS reasons (at INTEGER PRIMARY KEY, text TEXT)")
+        execute("""
+        CREATE TABLE IF NOT EXISTS events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, kind TEXT, subject TEXT, seconds REAL, bytes INTEGER
+        )
+        """)
     }
 
     deinit { sqlite3_close(db) }
@@ -193,6 +225,41 @@ public final class History: @unchecked Sendable {
         }
     }
 
+    public func record(_ event: HistoryEvent) {
+        lock.withLock {
+            var statement: OpaquePointer?
+            let sql = "INSERT INTO events (at, kind, subject, seconds, bytes) VALUES (?,?,?,?,?)"
+            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return }
+            defer { sqlite3_finalize(statement) }
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            sqlite3_bind_int64(statement, 1, Int64(event.at.timeIntervalSince1970))
+            sqlite3_bind_text(statement, 2, event.kind.rawValue, -1, transient)
+            sqlite3_bind_text(statement, 3, event.subject, -1, transient)
+            sqlite3_bind_double(statement, 4, event.seconds)
+            sqlite3_bind_int64(statement, 5, Int64(clamping: event.bytes))
+            sqlite3_step(statement)
+        }
+    }
+
+    public func events(since: Date) -> [HistoryEvent] {
+        lock.withLock {
+            var statement: OpaquePointer?
+            let sql = "SELECT at, kind, subject, seconds, bytes FROM events WHERE at >= ? ORDER BY at, id"
+            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return [] }
+            defer { sqlite3_finalize(statement) }
+            sqlite3_bind_int64(statement, 1, Int64(since.timeIntervalSince1970))
+            var events: [HistoryEvent] = []
+            while sqlite3_step(statement) == SQLITE_ROW {
+                guard let kind = sqlite3_column_text(statement, 1).flatMap({ HistoryEvent.Kind(rawValue: String(cString: $0)) }) else { continue }
+                events.append(HistoryEvent(
+                    at: Date(timeIntervalSince1970: Double(sqlite3_column_int64(statement, 0))), kind: kind,
+                    subject: sqlite3_column_text(statement, 2).map { String(cString: $0) } ?? "",
+                    seconds: sqlite3_column_double(statement, 3), bytes: UInt64(max(0, sqlite3_column_int64(statement, 4)))))
+            }
+            return events
+        }
+    }
+
     /// Slow moments since `since`, with Claude's reasons where it was asked.
     public func moments(since: Date, now: Date = Date()) -> [SlowMoment] {
         day(since: since, now: now).moments
@@ -210,6 +277,7 @@ public final class History: @unchecked Sendable {
             let cutoff = Int64(now.addingTimeInterval(-Self.retention).timeIntervalSince1970)
             _ = execute("DELETE FROM minutes WHERE minute < \(cutoff)")
             _ = execute("DELETE FROM reasons WHERE at < \(cutoff)")
+            _ = execute("DELETE FROM events WHERE at < \(cutoff)")
         }
     }
 }

@@ -12,7 +12,19 @@ extension String {
 public final class AppModel {
     public private(set) var snapshot: Snapshot?
     /// Causes and workloads this app froze with SIGSTOP. Resumed on quit so nothing is left frozen by accident.
-    public internal(set) var paused: [String: [Int32]] = [:]
+    public internal(set) var paused: [String: [Int32]] = [:] {
+        didSet {
+            // Only the installed app freezes real processes, so only it has anything to put right after a crash.
+            if isBundled, paused != oldValue { PausedLedger.write(paused.values.flatMap { $0 }) }
+        }
+    }
+    /// When each paused workload was frozen.
+    public internal(set) var pausedSince: [String: Date] = [:]
+    // Stepping in by itself; the logic is in AppModel+Relief.swift.
+    /// The workloads Headroom froze on its own to make room.
+    public internal(set) var holds: [Relief.Hold] = []
+    @ObservationIgnored var relief = Relief()
+    @ObservationIgnored var lastReliefNotice: Date?
     /// Something that went wrong with an action; stays until the next one.
     public var notice: String?
     /// Two or three words confirming what just happened; leaves by itself.
@@ -78,7 +90,7 @@ public final class AppModel {
     private var lastAutoFindings: Set<String> = []
     /// What Claude's diagnosis acts on; it is dropped once one of these is gone.
     private var diagnosisTargets: Set<String> = []
-    let isBundled = Bundle.main.bundleIdentifier != nil
+    @ObservationIgnored let isBundled = Bundle.main.bundleIdentifier != nil
 
     public init() {
         autoExplain = UserDefaults.standard.object(forKey: "autoExplain") as? Bool ?? true
@@ -115,6 +127,8 @@ public final class AppModel {
 
     public func start(interval: Duration = .seconds(3)) {
         guard loop == nil else { return }
+        // Whatever an earlier run left frozen when it crashed or was killed runs again.
+        if isBundled { PausedLedger.recover() }
         startNotifications()
         refreshMoments()
         loop = Task { [weak self] in
@@ -143,6 +157,8 @@ public final class AppModel {
         if systemHistory.count > historyLength { systemHistory.removeFirst(systemHistory.count - historyLength) }
         // Forget pauses for processes that are gone.
         paused = paused.filter { _, pids in pids.contains(where: ProcessControl.isAlive) }
+        pausedSince = pausedSince.filter { paused[$0.key] != nil }
+        considerRelief(next)
         if let diagnosis {
             // Quitting or ending something Claude pointed at changes the picture, so its headline no longer holds.
             if diagnosisTargets.allSatisfy({ next.cause($0) != nil }) {
@@ -215,9 +231,10 @@ public final class AppModel {
         ])
     }
 
-    /// For screenshots and previews: a paused cause, without touching a process.
+    /// For screenshots and previews: something paused 40 seconds ago, without touching a process.
     func setDemoPaused(_ id: String) {
         paused[id] = []
+        pausedSince[id] = (snapshot?.system.timestamp ?? Date()).addingTimeInterval(-40)
     }
 
     /// For screenshots and previews.
@@ -252,6 +269,8 @@ public final class AppModel {
     }
 
     public func resumePaused() {
+        // What Headroom froze and a person resumed is left alone for a while.
+        for hold in relief.holds { letGo(hold.id) }
         resumeAllPaused()
         show(toast: "Resumed")
         Task { await refresh() }
@@ -296,7 +315,11 @@ public final class AppModel {
     }
 
     public func resumeAllPaused() {
+        let now = Date()
+        for hold in relief.letGoAll() { release(hold, at: now, wait: true) }
+        holds = []
         for pids in paused.values { ProcessControl.resume(pids) }
         paused.removeAll()
+        pausedSince.removeAll()
     }
 }
