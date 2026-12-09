@@ -30,10 +30,12 @@ public actor Monitor {
     private var lastProcesses: [pid_t: ProcessCounters] = [:]
     private var lastProcessTime: TimeInterval = 0
     private var details: [pid_t: Details] = [:]
-    private let repos = RepoResolver()
+    private let repos: RepoResolver
 
-    public init(thresholds: Thresholds = Thresholds()) {
+    /// `backgroundRepoLookups` keeps sampling going while macOS asks for access to a folder a repo is in.
+    public init(thresholds: Thresholds = Thresholds(), backgroundRepoLookups: Bool = false) {
         self.thresholds = thresholds
+        repos = RepoResolver(inBackground: backgroundRepoLookups)
     }
 
     public func setThresholds(_ thresholds: Thresholds) {

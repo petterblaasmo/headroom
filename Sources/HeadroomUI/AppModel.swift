@@ -78,7 +78,7 @@ public final class AppModel {
         autoExplain = UserDefaults.standard.object(forKey: "autoExplain") as? Bool ?? true
         let settings = HeadroomSettings.load()
         self.settings = settings
-        monitor = Monitor(thresholds: settings.thresholds)
+        monitor = Monitor(thresholds: settings.thresholds, backgroundRepoLookups: true)
         refreshHookStatus()
     }
 

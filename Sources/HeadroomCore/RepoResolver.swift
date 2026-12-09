@@ -2,19 +2,51 @@ import Foundation
 
 /// Maps a working directory to the git checkout it belongs to, by reading `.git` files directly
 /// (no `git` subprocess, so it is cheap enough to run on every sample).
-final class RepoResolver {
+final class RepoResolver: @unchecked Sendable {
     private var cache: [String: RepoInfo?] = [:]
-    private let fileManager = FileManager.default
+    private var pending = Set<String>()
+    private let lock = NSLock()
+    private let inBackground: Bool
+    private let queue = DispatchQueue(label: "headroom.repo-resolver", qos: .utility)
 
-    func resolve(_ path: String) -> RepoInfo? {
-        if let cached = cache[path] { return cached }
-        let info = lookup(path)
-        if cache.count > 2_000 { cache.removeAll() }
-        cache[path] = info
-        return info
+    /// With `inBackground`, lookups never block the caller: reading a repo under ~/Documents waits for as long
+    /// as macOS shows its privacy prompt, and the menu bar app must keep sampling meanwhile. A path's first
+    /// lookup then returns nil and the answer shows up on a later sample.
+    init(inBackground: Bool = false) {
+        self.inBackground = inBackground
     }
 
-    private func lookup(_ path: String) -> RepoInfo? {
+    func resolve(_ path: String) -> RepoInfo? {
+        lock.lock()
+        if let cached = cache[path] {
+            lock.unlock()
+            return cached
+        }
+        guard inBackground else {
+            lock.unlock()
+            let info = Self.lookup(path)
+            store(info, for: path)
+            return info
+        }
+        let started = pending.insert(path).inserted
+        lock.unlock()
+        if started {
+            queue.async { [self] in store(Self.lookup(path), for: path) }
+        }
+        return nil
+    }
+
+    private func store(_ info: RepoInfo?, for path: String) {
+        lock.withLock {
+            if cache.count > 2_000 { cache.removeAll() }
+            // updateValue, because assigning nil would drop the key and forget that the path has no repo.
+            cache.updateValue(info, forKey: path)
+            pending.remove(path)
+        }
+    }
+
+    private static func lookup(_ path: String) -> RepoInfo? {
+        let fileManager = FileManager.default
         var directory = URL(fileURLWithPath: path).standardizedFileURL
         for _ in 0..<32 {
             let dotGit = directory.appendingPathComponent(".git")

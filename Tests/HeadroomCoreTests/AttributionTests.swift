@@ -108,3 +108,23 @@ private func causes(_ processes: [ProcessSample] = incidentTree()) -> [Cause] {
     #expect(info.branch == "feat/export")
     #expect(info.isWorktree)
 }
+
+@Test func backgroundResolverNeverBlocksAndRemembersMisses() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("headroom-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root.appendingPathComponent("repo/.git"), withIntermediateDirectories: true)
+    try "ref: refs/heads/main\n".write(to: root.appendingPathComponent("repo/.git/HEAD"), atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let resolver = RepoResolver(inBackground: true)
+    let path = root.appendingPathComponent("repo").path
+    // The first call only starts the lookup.
+    #expect(resolver.resolve(path) == nil)
+    var info: RepoInfo?
+    for _ in 0..<100 where info == nil {
+        try await Task.sleep(for: .milliseconds(10))
+        info = resolver.resolve(path)
+    }
+    #expect(info?.branch == "main")
+    // Paths outside any repo are cached as misses too.
+    #expect(RepoResolver().resolve("/") == nil)
+}
