@@ -62,3 +62,13 @@ private func action(_ kind: String, _ causeID: String, pid: Int = 0) -> Diagnosi
     #expect(causes.first { $0["id"] as? String == "build:40" }?["paused"] as? Bool == true)
     #expect(payload["agentHostIDs"] as? [String] == ["app:/Applications/T3 Code.app"])
 }
+
+@Test func promptCarriesTheDiskScanWithoutPaths() throws {
+    let item = CleanupItem(id: "worktree:/Users/you/wt", kind: .worktree, title: "app · feat/x", detail: "", path: "/Users/you/wt",
+                           bytes: 5 * 1_073_741_824, safety: .safe, reason: "", lastUsed: nil, steps: [])
+    let report = DiskReport(scannedAt: Date(), duration: 1, freeBytes: 0, totalBytes: 0, checkouts: 1, items: [item])
+    let message = DiagnosisPrompt.userMessage(snapshot: snapshot(), trend: nil, paused: [], disk: report)
+    #expect(message.contains("\"safeGB\":5"))
+    #expect(message.contains("app · feat/x: worktree, 5.0 GB"))
+    #expect(!message.contains("/Users/you"))
+}

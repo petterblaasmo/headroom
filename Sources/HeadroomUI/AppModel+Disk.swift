@@ -35,6 +35,14 @@ extension AppModel {
         }
     }
 
+    /// Keeps the numbers fresh while space is low: at most once a day, at low disk priority. Only after the
+    /// user scanned once, so macOS's prompt for access to Documents never appears out of nowhere.
+    func considerDiskScan(_ snapshot: Snapshot) {
+        guard isBundled, snapshot.system.diskFreeFraction < 0.15, scanProgress == nil, cleaning == nil,
+              let report = diskReport, Date().timeIntervalSince(report.scannedAt) > 86_400 else { return }
+        scanDisk()
+    }
+
     func finishScan(_ report: DiskReport) {
         diskReport = report
         scanProgress = nil

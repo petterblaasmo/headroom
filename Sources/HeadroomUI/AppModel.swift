@@ -64,7 +64,7 @@ public final class AppModel {
     private var systemHistory: [SystemStats] = []
     private var lastAutoExplain: Date?
     private var lastAutoFindings: Set<String> = []
-    private let isBundled = Bundle.main.bundleIdentifier != nil
+    let isBundled = Bundle.main.bundleIdentifier != nil
 
     public init() {
         autoExplain = UserDefaults.standard.object(forKey: "autoExplain") as? Bool ?? true
@@ -133,6 +133,7 @@ public final class AppModel {
         paused = paused.filter { _, pids in pids.contains(where: ProcessControl.isAlive) }
         if let diagnosis { diagnosisActions = diagnosis.validated(against: next) }
         considerAutoExplain(next)
+        considerDiskScan(next)
     }
 
     // MARK: Claude
@@ -150,7 +151,7 @@ public final class AppModel {
         do {
             let result = try await DiagnosisService.diagnose(
                 snapshot: snapshot, trend: TrendSummary(Array(systemHistory.suffix(100))), paused: Set(paused.keys),
-                effort: automatic ? settings.autoEffort : settings.manualEffort, backend: backend)
+                disk: diskReport, effort: automatic ? settings.autoEffort : settings.manualEffort, backend: backend)
             diagnosis = result
             diagnosisActions = result.validated(against: self.snapshot ?? snapshot)
             if automatic { notify(result) }

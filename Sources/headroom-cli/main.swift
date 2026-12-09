@@ -83,7 +83,7 @@ func explain(effort: String) async {
     print("Asking \(backend.name)…")
     do {
         let diagnosis = try await DiagnosisService.diagnose(snapshot: snapshot, trend: TrendSummary(samples), paused: [],
-                                                            effort: effort, backend: backend)
+                                                            disk: DiskReport.load(), effort: effort, backend: backend)
         print("\n\(diagnosis.headline)\n\n\(diagnosis.explanation)")
         let actions = diagnosis.validated(against: snapshot)
         if !actions.isEmpty {

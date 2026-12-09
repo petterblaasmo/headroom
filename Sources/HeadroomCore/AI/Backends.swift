@@ -48,9 +48,9 @@ public enum DiagnosisService {
         return nil
     }
 
-    public static func diagnose(snapshot: Snapshot, trend: TrendSummary?, paused: Set<String>, effort: String,
-                                backend: DiagnosisBackend) async throws -> Diagnosis {
-        let user = DiagnosisPrompt.userMessage(snapshot: snapshot, trend: trend, paused: paused)
+    public static func diagnose(snapshot: Snapshot, trend: TrendSummary?, paused: Set<String>, disk: DiskReport? = nil,
+                                effort: String, backend: DiagnosisBackend) async throws -> Diagnosis {
+        let user = DiagnosisPrompt.userMessage(snapshot: snapshot, trend: trend, paused: paused, disk: disk)
         let data = try await backend.complete(system: DiagnosisPrompt.system, user: user, schema: Diagnosis.schema, effort: effort)
         do {
             var diagnosis = try JSONDecoder().decode(Diagnosis.self, from: data)
