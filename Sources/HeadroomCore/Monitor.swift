@@ -47,7 +47,8 @@ public actor Monitor {
         let causes = Attribution.causes(processes: processes, repo: { [repos] in repos.resolve($0) })
         let findings = Detectors.findings(system: system, causes: causes, processes: processes, thresholds: thresholds)
         let top = processes.sorted { $0.footprint > $1.footprint }.prefix(topCount)
-        return Snapshot(system: system, causes: causes, findings: findings, topProcesses: Array(top))
+        let hosts = Attribution.agentHostIDs(causes: causes, processes: processes)
+        return Snapshot(system: system, causes: causes, findings: findings, topProcesses: Array(top), agentHostIDs: hosts.sorted())
     }
 
     /// Only what the build gate needs: no per-process rates, so no warm-up sample.

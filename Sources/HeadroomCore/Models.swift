@@ -232,12 +232,15 @@ public struct Snapshot: Codable, Sendable {
     public var findings: [Finding]
     /// The heaviest processes, kept for drill-down and for the AI prompt.
     public var topProcesses: [ProcessSample]
+    /// Apps hosting coding agents; never offered as something to quit.
+    public var agentHostIDs: [String]
 
-    public init(system: SystemStats, causes: [Cause], findings: [Finding], topProcesses: [ProcessSample]) {
+    public init(system: SystemStats, causes: [Cause], findings: [Finding], topProcesses: [ProcessSample], agentHostIDs: [String] = []) {
         self.system = system
         self.causes = causes
         self.findings = findings
         self.topProcesses = topProcesses
+        self.agentHostIDs = agentHostIDs
     }
 
     public var severity: Severity { findings.map(\.severity).max() ?? .ok }

@@ -141,6 +141,15 @@ public enum Attribution {
         .sorted { ($0.footprint, $0.cpuPercent) > ($1.footprint, $1.cpuPercent) }
     }
 
+    /// Causes that host coding agents (T3 Code, a terminal, an editor). Quitting one kills the agents' work.
+    public static func agentHostIDs(causes: [Cause], processes: [ProcessSample]) -> Set<String> {
+        let byPID = Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
+        let causeByPID = Dictionary(causes.flatMap { cause in cause.pids.map { ($0, cause.id) } }, uniquingKeysWith: { a, _ in a })
+        return Set(causes.filter { $0.kind == .agent }.compactMap { agent in
+            byPID[agent.anchorPID].flatMap { causeByPID[$0.ppid] }
+        })
+    }
+
     static func isSystem(_ process: ProcessSample) -> Bool {
         process.uid == 0 || process.path.hasPrefix("/System/") || process.path.hasPrefix("/usr/")
             || process.path.hasPrefix("/Library/Apple/") || process.path.isEmpty

@@ -4,7 +4,10 @@ import HeadroomCore
 let usage = """
 usage: headroom <command>
 
-  status [--json]   What is slowing the Mac down right now
+  status [--json]          What is slowing the Mac down right now
+  explain [--effort LEVEL] Ask Claude why, and what to do (default effort: medium)
+  set-key                  Store an Anthropic API key in the keychain (reads stdin)
+  delete-key               Remove the stored key (Headroom then uses Claude Code)
 """
 
 func printStatus(_ snapshot: Snapshot) {
@@ -47,10 +50,59 @@ func status(json: Bool) async {
     }
 }
 
+func explain(effort: String) async {
+    guard let backend = DiagnosisService.backend() else {
+        FileHandle.standardError.write(Data("\(DiagnosisError.noBackend.localizedDescription)\n".utf8))
+        exit(1)
+    }
+    let monitor = Monitor()
+    var samples: [SystemStats] = []
+    for _ in 0..<3 {
+        samples.append(await monitor.sample().system)
+        try? await Task.sleep(for: .seconds(1))
+    }
+    let snapshot = await monitor.sample()
+    samples.append(snapshot.system)
+    print("Asking \(backend.name)…")
+    do {
+        let diagnosis = try await DiagnosisService.diagnose(snapshot: snapshot, trend: TrendSummary(samples), paused: [],
+                                                            effort: effort, backend: backend)
+        print("\n\(diagnosis.headline)\n\n\(diagnosis.explanation)")
+        let actions = diagnosis.validated(against: snapshot)
+        if !actions.isEmpty {
+            print("\nSuggested")
+            for action in actions { print("  • \(action.label)") }
+        }
+        if !diagnosis.prevention.isEmpty {
+            print("\nNext time")
+            for tip in diagnosis.prevention { print("  • \(tip)") }
+        }
+    } catch {
+        FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
+        exit(1)
+    }
+}
+
+func option(_ name: String, in arguments: [String]) -> String? {
+    guard let index = arguments.firstIndex(of: name), index + 1 < arguments.count else { return nil }
+    return arguments[index + 1]
+}
+
 let arguments = Array(CommandLine.arguments.dropFirst())
 switch arguments.first {
 case "status":
     await status(json: arguments.contains("--json"))
+case "explain":
+    await explain(effort: option("--effort", in: arguments) ?? DiagnosisSettings().manualEffort)
+case "set-key":
+    let key = readLine(strippingNewline: true)?.trimmingCharacters(in: .whitespaces) ?? ""
+    guard !key.isEmpty, APIKeyStore.save(key) else {
+        FileHandle.standardError.write(Data("No key saved.\n".utf8))
+        exit(1)
+    }
+    print("Saved. Headroom now uses the Claude API.")
+case "delete-key":
+    print(APIKeyStore.delete() ? "Removed." : "No key was stored.")
 default:
     FileHandle.standardError.write(Data((usage + "\n").utf8))
     exit(arguments.isEmpty ? 0 : 64)
