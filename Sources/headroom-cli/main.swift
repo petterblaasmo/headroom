@@ -13,6 +13,10 @@ usage: headroom <command>
   install-hook             Add the gate hook to Claude Code's settings.json
   uninstall-hook           Remove it again
   mcp                      MCP server (stdio) with a machine_status tool for agents
+  disk [--json] [--cached] Find space to free: finished worktrees, build output, caches
+  disk --advise            Also ask Claude what to remove
+  clean PATH|ID… [--yes]   Remove items from the last disk scan (dry run without --yes)
+  clean --safe [--yes]     Remove everything the last scan marked safe
 """
 
 func statusText(_ snapshot: Snapshot) -> String {
@@ -221,6 +225,126 @@ func option(_ name: String, in arguments: [String]) -> String? {
     return arguments[index + 1]
 }
 
+func diskText(_ report: DiskReport) -> String {
+    var lines: [String] = []
+    lines.append("Disk: \(Format.bytes(report.freeBytes)) free of \(Format.bytes(report.totalBytes)) · "
+        + "\(report.checkouts) checkouts scanned in \(Format.duration(report.duration))")
+    lines.append("Safe to remove \(Format.bytes(report.bytes(.safe))) · check first \(Format.bytes(report.bytes(.check))) · "
+        + "in use \(Format.bytes(report.bytes(.keep))) (kept)")
+    for (safety, heading) in [(CleanupSafety.safe, "Safe"), (.check, "Check first")] {
+        let items = report.items(safety)
+        guard !items.isEmpty else { continue }
+        lines.append("\n\(heading)")
+        for item in items {
+            let size = Format.bytes(item.bytes).padding(toLength: 8, withPad: " ", startingAt: 0)
+            let action = item.kind == .worktree ? "remove worktree" : item.kind == .simulator ? "simulator" : "delete"
+            lines.append("  \(size) \(item.title) · \(action) · \(item.detail)")
+            lines.append("           \(item.reason)")
+            lines.append("           \((item.path as NSString).abbreviatingWithTildeInPath)")
+        }
+    }
+    return lines.joined(separator: "\n")
+}
+
+func scanDisk() -> DiskReport {
+    let isTerminal = isatty(STDERR_FILENO) == 1
+    let report = Janitor.scan { progress in
+        guard isTerminal else { return }
+        FileHandle.standardError.write(Data("\r\u{1B}[KScanning \(progress.done)/\(progress.total)".utf8))
+    }
+    if isTerminal { FileHandle.standardError.write(Data("\r\u{1B}[K".utf8)) }
+    report.save()
+    return report
+}
+
+func disk(json: Bool, cached: Bool, advise: Bool) async {
+    let report = (cached ? DiskReport.load() : nil) ?? scanDisk()
+    if json {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        if let data = try? encoder.encode(report) { FileHandle.standardOutput.write(data) }
+        print()
+    } else {
+        print(diskText(report))
+    }
+    guard advise else { return }
+    guard let backend = DiagnosisService.backend() else {
+        FileHandle.standardError.write(Data("\(DiagnosisError.noBackend.localizedDescription)\n".utf8))
+        exit(1)
+    }
+    print("\nAsking \(backend.name)…")
+    do {
+        let advice = try await DiagnosisService.adviseCleanup(report: report, effort: DiagnosisSettings().manualEffort,
+                                                              backend: backend)
+        print("\n\(advice.headline)\n\n\(advice.explanation)")
+        let picks = advice.validated(against: report)
+        if !picks.isEmpty {
+            let total = picks.compactMap { report.item($0.id)?.bytes }.reduce(0, +)
+            print("\nRemove (\(Format.bytes(total)))")
+            for pick in picks {
+                guard let item = report.item(pick.id) else { continue }
+                print("  • \(item.title) · \(Format.bytes(item.bytes)) · \(pick.why)")
+            }
+            print("\nheadroom clean \(picks.compactMap { report.item($0.id).map { shellQuote($0.path) } }.joined(separator: " ")) --yes")
+        }
+        for caution in advice.cautions { print("  ! \(caution)") }
+    } catch {
+        FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
+        exit(1)
+    }
+}
+
+func shellQuote(_ value: String) -> String {
+    value.allSatisfy { $0.isLetter || $0.isNumber || "/._-~".contains($0) } ? value : "'\(value.replacingOccurrences(of: "'", with: "'\\''"))'"
+}
+
+func clean(_ arguments: [String]) {
+    guard let report = DiskReport.load() else {
+        FileHandle.standardError.write(Data("No scan yet. Run `headroom disk` first.\n".utf8))
+        exit(1)
+    }
+    let confirmed = arguments.contains("--yes")
+    let wanted = arguments.filter { !$0.hasPrefix("--") }.map { ($0 as NSString).expandingTildeInPath }
+    var items: [CleanupItem] = []
+    if arguments.contains("--safe") { items += report.items(.safe) }
+    for value in wanted {
+        let standardized = URL(fileURLWithPath: value).standardizedFileURL.path
+        guard let item = report.item(value) ?? report.items.first(where: { $0.path == standardized }) else {
+            FileHandle.standardError.write(Data("Not in the last scan: \(value)\n".utf8))
+            exit(1)
+        }
+        guard item.safety != .keep else {
+            FileHandle.standardError.write(Data("In use, so it stays: \(item.title)\n".utf8))
+            exit(1)
+        }
+        if !items.contains(item) { items.append(item) }
+    }
+    guard !items.isEmpty else {
+        FileHandle.standardError.write(Data((usage + "\n").utf8))
+        exit(64)
+    }
+    let total = items.reduce(0) { $0 + $1.bytes }
+    print("\(confirmed ? "Removing" : "Would remove") \(items.count) items, about \(Format.bytes(total)):")
+    for item in items {
+        let action = item.kind == .worktree ? "git worktree remove" : item.kind == .simulator ? "simctl" : "delete"
+        print("  \(Format.bytes(item.bytes).padding(toLength: 8, withPad: " ", startingAt: 0)) \(item.title) (\(action))")
+    }
+    guard confirmed else {
+        print("\nNothing removed. Add --yes to do it.")
+        return
+    }
+    let result = Janitor.clean(items)
+    var remaining = report
+    let removed = Set(result.outcomes.filter(\.succeeded).map(\.id))
+    remaining.items.removeAll { removed.contains($0.id) }
+    remaining.freeBytes = UInt64(max(0, Int64(report.freeBytes) + result.freedBytes))
+    remaining.save()
+    print("\nFreed \(Format.bytes(UInt64(max(0, result.freedBytes)))).")
+    for failure in result.failures { print("  ✗ \(failure.title): \(failure.message ?? "failed")") }
+    if !result.failures.isEmpty { exit(1) }
+}
+
 let arguments = Array(CommandLine.arguments.dropFirst())
 switch arguments.first {
 case "status":
@@ -242,6 +366,10 @@ case "gate-status":
     await gateStatus()
 case "mcp":
     await mcp()
+case "disk":
+    await disk(json: arguments.contains("--json"), cached: arguments.contains("--cached"), advise: arguments.contains("--advise"))
+case "clean":
+    clean(Array(arguments.dropFirst()))
 case "install-hook":
     do {
         // The hook outlives the gate's own wait so Claude Code never cuts it off first.
