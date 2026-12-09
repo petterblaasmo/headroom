@@ -4,6 +4,7 @@ import SwiftUI
 struct JanitorView: View {
     @Bindable var model: AppModel
     @State private var showsKept = false
+    @State private var showsAdviceWhy = false
     @Environment(\.isSnapshotRender) private var rendering
 
     var body: some View {
@@ -11,9 +12,10 @@ struct JanitorView: View {
             topBar
             if let report = model.diskReport {
                 summary(report)
-                AdviceView(model: model)
+                AdviceView(model: model, expanded: $showsAdviceWhy)
                 if let result = model.cleanResult { ResultBanner(result: result) }
-                BoundedScroll(maxHeight: 320) {
+                // Shorter while Claude's reasoning is open, so the menu stays within the screen.
+                BoundedScroll(maxHeight: showsAdviceWhy ? 170 : 320) {
                     lists(report, limit: rendering ? 3 : nil)
                         .padding(.trailing, rendering ? 0 : 6)
                 }
@@ -160,7 +162,7 @@ struct DiskBar: View {
 /// Claude's read of the scan: one line, its picks, and the reasoning folded away.
 struct AdviceView: View {
     let model: AppModel
-    @State private var expanded = false
+    @Binding var expanded: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -196,14 +198,17 @@ struct AdviceView: View {
                     }
                 }
                 if expanded {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(advice.explanation)
-                        ForEach(advice.cautions, id: \.self) { Text($0) }
+                    BoundedScroll(maxHeight: 150) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(advice.explanation)
+                            ForEach(advice.cautions, id: \.self) { Text($0) }
+                        }
+                        .font(Lun.body)
+                        .foregroundStyle(Lun.muted)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .font(Lun.body)
-                    .foregroundStyle(Lun.muted)
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
                     .transition(.opacity)
                 }
             }

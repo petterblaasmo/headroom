@@ -20,6 +20,8 @@ public struct PopoverView: View {
                 JanitorView(model: model)
             case .ask:
                 AskView(model: model)
+            case .why:
+                WhyView(model: model)
             case .overview:
                 if let snapshot = model.snapshot {
                     StatusHeader(model: model, snapshot: snapshot)
@@ -62,11 +64,10 @@ public struct PopoverView: View {
 // MARK: - Header
 
 /// The state in one word, one sentence on why, and the few things to do about it.
-/// Claude's explanation and the full findings stay folded under "Why".
+/// Claude's explanation and the full findings open on their own page under "Why".
 struct StatusHeader: View {
     let model: AppModel
     let snapshot: Snapshot
-    @State private var expanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -96,13 +97,19 @@ struct StatusHeader: View {
                             .buttonStyle(PillButtonStyle(kind: index == 0 ? .primary : .secondary))
                     }
                     if hasDetails {
-                        WhyToggle(expanded: $expanded)
-                            .padding(.leading, actions.isEmpty ? 0 : 4)
-                            .frame(height: actions.isEmpty ? nil : 26)
+                        Button { model.page = .why } label: {
+                            HStack(spacing: 3) {
+                                Text("Why")
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9, weight: .semibold))
+                            }
+                        }
+                        .buttonStyle(QuietButtonStyle())
+                        .padding(.leading, actions.isEmpty ? 0 : 4)
+                        .frame(height: actions.isEmpty ? nil : 26)
                     }
                 }
             }
-            if expanded { details.transition(.opacity) }
             if let error = model.diagnosisError {
                 Text(error)
                     .font(Lun.small)
@@ -137,31 +144,60 @@ struct StatusHeader: View {
     }
 
     private var hasDetails: Bool { model.diagnosis != nil || !snapshot.findings.isEmpty }
+}
 
-    @ViewBuilder private var details: some View {
+/// Claude's full explanation, or every finding when Claude hasn't been asked.
+/// A page of its own, scrolled when long, so it can never make the menu taller than the screen.
+struct WhyView: View {
+    let model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 10) {
+                BackButton { model.page = .overview }
+                Text("Why")
+                    .font(Lun.smallLabel)
+                    .foregroundStyle(Lun.eyebrow)
+                Spacer()
+            }
+            BoundedScroll(maxHeight: 440) {
+                content
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
         if let diagnosis = model.diagnosis {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(diagnosis.explanation)
-                    .font(Lun.body)
-                    .foregroundStyle(Lun.muted)
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(diagnosis.headline)
+                        .font(.system(size: 15, weight: .semibold))
+                        .tracking(-0.2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(diagnosis.explanation)
+                        .font(Lun.body)
+                        .foregroundStyle(Lun.muted)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if !diagnosis.prevention.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 6) {
                         Text("Next time")
-                            .font(Lun.smallLabel)
+                            .font(Lun.label)
                         ForEach(diagnosis.prevention, id: \.self) { tip in
                             Text(tip)
                                 .font(Lun.body)
                                 .foregroundStyle(Lun.muted)
+                                .lineSpacing(2)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
             }
-        } else {
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(snapshot.findings) { finding in
+        } else if let findings = model.snapshot?.findings, !findings.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(findings) { finding in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(finding.title)
                             .font(Lun.label)
@@ -172,6 +208,10 @@ struct StatusHeader: View {
                     }
                 }
             }
+        } else {
+            Text("Nothing is wrong right now.")
+                .font(Lun.body)
+                .foregroundStyle(Lun.muted)
         }
     }
 }

@@ -37,7 +37,7 @@ public struct CleanupAdvice: Codable, Sendable, Equatable {
       "required": ["headline", "explanation", "picks", "cautions"],
       "properties": {
         "headline": {"type": "string", "description": "One short sentence: how much can go and where it is."},
-        "explanation": {"type": "string", "description": "2-4 plain sentences: where the space went and why it piles up."},
+        "explanation": {"type": "string", "description": "At most 3 plain sentences, under 300 characters: where the space went and why it piles up."},
         "picks": {
           "type": "array",
           "description": "Items to remove now, by the exact ref given.",
