@@ -1,0 +1,43 @@
+import AppKit
+import HeadroomUI
+import SwiftUI
+
+@main
+enum Entry {
+    @MainActor static func main() {
+        let arguments = CommandLine.arguments
+        if let index = arguments.firstIndex(of: "--render"), index + 1 < arguments.count {
+            Renderer.run(output: arguments[index + 1], dark: arguments.contains("--dark"), demo: arguments.contains("--demo"))
+            return
+        }
+        HeadroomApp.main()
+    }
+}
+
+struct HeadroomApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
+    var body: some Scene {
+        MenuBarExtra {
+            PopoverView(model: delegate.model)
+        } label: {
+            MenuBarLabel(snapshot: delegate.model.snapshot)
+        }
+        .menuBarExtraStyle(.window)
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let model = AppModel()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Also keeps an unbundled `swift run` out of the Dock.
+        NSApp.setActivationPolicy(.accessory)
+        model.start()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        model.resumeAllPaused()
+    }
+}

@@ -1,0 +1,46 @@
+import AppKit
+import HeadroomUI
+import SwiftUI
+
+/// Renders the popover to a PNG without opening a window: `HeadroomApp --render out.png [--dark] [--demo]`.
+/// `--demo` uses made-up data so screenshots never show real process or branch names.
+/// Used for screenshots in PRs and to check the layout.
+@MainActor
+enum Renderer {
+    static func run(output: String, dark: Bool, demo: Bool) {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        Task { @MainActor in
+            let model = AppModel()
+            if demo {
+                model.loadDemo()
+            } else {
+                // Several samples so rates and sparklines have data.
+                for _ in 0..<6 {
+                    await model.refresh()
+                    try? await Task.sleep(for: .milliseconds(700))
+                }
+            }
+            let view = PopoverView(model: model, showsFooter: true)
+                .background(Color(nsColor: .windowBackgroundColor))
+                .environment(\.colorScheme, dark ? .dark : .light)
+                .environment(\.isSnapshotRender, true)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            guard let image = renderer.cgImage,
+                  let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+                FileHandle.standardError.write(Data("render failed\n".utf8))
+                exit(1)
+            }
+            do {
+                try png.write(to: URL(fileURLWithPath: output))
+                exit(0)
+            } catch {
+                FileHandle.standardError.write(Data("\(error)\n".utf8))
+                exit(1)
+            }
+        }
+        app.run()
+    }
+}
