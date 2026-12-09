@@ -76,7 +76,7 @@ extension Janitor {
 
     static func refuseBuildOutput(checkout: String, path: String, live: LiveFolders) -> String? {
         let name = (path as NSString).lastPathComponent
-        guard path.hasPrefix(checkout + "/"), !path.contains("/../"), buildOutputNames.contains(name) else {
+        guard path.hasPrefix(checkout + "/"), !path.contains("/../"), isBuildOutputName(name) else {
             return "Not a build folder."
         }
         if isSymlink(path) { return "It is a symbolic link." }

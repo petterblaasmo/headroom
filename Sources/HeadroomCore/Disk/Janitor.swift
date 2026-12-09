@@ -131,10 +131,15 @@ public enum Janitor {
         ".build", "build", "node_modules", ".next", ".turbo", ".expo", "dist", "target", "DerivedData", "Pods",
         ".svelte-kit", ".nuxt", ".output", ".gradle", ".parcel-cache", ".angular", "coverage",
     ]
+    /// Also `DerivedData-iOS` and the like, which scripts pass to `xcodebuild -derivedDataPath`.
+    public static func isBuildOutputName(_ name: String) -> Bool {
+        buildOutputNames.contains(name) || name.hasPrefix("DerivedData")
+    }
+
     /// Ignored files that don't matter when a finished worktree goes away.
     static let disposableNames: Set<String> = [
         ".DS_Store", ".swiftpm", "xcuserdata", ".idea", ".vscode", ".eslintcache", "next-env.d.ts", "expo-env.d.ts",
-        ".cache", "settings.local.json",
+        ".cache", "settings.local.json", "__pycache__", ".pytest_cache",
     ]
     static let disposableSuffixes = [".log", ".tsbuildinfo"]
 
@@ -442,6 +447,7 @@ public enum Janitor {
         var name: String
         var state: String
         var isAvailable: Bool?
+        var lastUsedAt: String?
         var lastBootedAt: String?
     }
 
@@ -458,7 +464,7 @@ public enum Janitor {
             for device in devices where device.state != "Booted" {
                 let folder = "\(home)/Library/Developer/CoreSimulator/Devices/\(device.udid)"
                 let bytes = DiskUsage.measure(folder).reclaimable
-                let lastBooted = device.lastBootedAt.flatMap { isoFormatter.date(from: $0) }
+                let lastBooted = (device.lastUsedAt ?? device.lastBootedAt).flatMap { isoFormatter.date(from: $0) }
                 let title = "\(device.name) (\(version))"
                 if device.isAvailable == false {
                     guard bytes >= minimumBytes else { continue }
@@ -585,7 +591,7 @@ struct CheckoutFacts: Sendable {
         for entry in ignored {
             let relative = entry.hasSuffix("/") ? String(entry.dropLast()) : entry
             let name = (relative as NSString).lastPathComponent
-            if entry.hasSuffix("/"), Janitor.buildOutputNames.contains(name) {
+            if entry.hasSuffix("/"), Janitor.isBuildOutputName(name) {
                 outputs.append(Output(path: "\(root)/\(relative)", size: DiskUsage.measure("\(root)/\(relative)")))
             } else if !Janitor.isDisposable(entry) {
                 extras.append(relative)

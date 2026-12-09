@@ -370,6 +370,14 @@ case "disk":
     await disk(json: arguments.contains("--json"), cached: arguments.contains("--cached"), advise: arguments.contains("--advise"))
 case "clean":
     clean(Array(arguments.dropFirst()))
+case "measure":
+    // Undocumented: what deleting a folder would free, for checking the scanner against du.
+    for path in arguments.dropFirst() {
+        let started = Date()
+        let size = DiskUsage.measure((path as NSString).expandingTildeInPath)
+        print("\(Format.bytes(size.allocated)) on disk, \(Format.bytes(size.reclaimable)) freed if deleted, "
+            + "\(size.files) files, \(String(format: "%.2f", Date().timeIntervalSince(started))) s · \(path)")
+    }
 case "install-hook":
     do {
         // The hook outlives the gate's own wait so Claude Code never cuts it off first.

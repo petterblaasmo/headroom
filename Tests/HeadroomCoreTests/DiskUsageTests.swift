@@ -30,6 +30,24 @@ import Testing
         #expect(size.reclaimable >= UInt64(2 * mb) && size.reclaimable < UInt64(2 * mb + 64 * 1_024))
     }
 
+    @Test func skipsPnpmStoreLinks() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("headroom-pnpm-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = root.appendingPathComponent("node_modules/.pnpm/left-pad@1.0.0/node_modules/left-pad")
+        try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+        try Data(repeating: 7, count: 1_048_576).write(to: store.appendingPathComponent("index.js"))
+        try Data(repeating: 7, count: 4_096).write(to: root.appendingPathComponent("node_modules/.modules.yaml"))
+        // A `.pnpm` folder elsewhere is just a folder.
+        let other = root.appendingPathComponent("src/.pnpm")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try Data(repeating: 7, count: 1_048_576).write(to: other.appendingPathComponent("data.bin"))
+
+        let modules = DiskUsage.measure(root.appendingPathComponent("node_modules").path)
+        #expect(modules.files == 1)
+        #expect(modules.reclaimable < 64 * 1_024)
+        #expect(DiskUsage.measure(root.path).reclaimable >= 1_048_576)
+    }
+
     @Test func missingFolderIsEmpty() {
         #expect(DiskUsage.measure("/nonexistent/headroom") == DiskUsage.Size())
     }
