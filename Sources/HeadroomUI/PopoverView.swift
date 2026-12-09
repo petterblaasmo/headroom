@@ -92,6 +92,7 @@ public struct PopoverView: View {
                 // While it is making room the menu is about that; what the day added up to waits for calm.
                 if !strained, !model.tally.isEmpty { TallyCard(tally: model.tally) }
             }
+            QueueCard(model: model, running: snapshot.builds.count)
             VStack(alignment: .leading, spacing: Lun.space2) {
                 GroupLabel(text: "Agents and apps") {
                     Text(inUse(snapshot.system))
@@ -281,6 +282,49 @@ struct TallyCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .help(help)
+    }
+}
+
+/// The builds Headroom is holding back right now, each with the way past it.
+struct QueueCard: View {
+    let model: AppModel
+    let running: Int
+
+    var body: some View {
+        let waiting = model.gateState.waiting
+        if !waiting.isEmpty {
+            VStack(alignment: .leading, spacing: Lun.space2) {
+                GroupLabel(text: waiting.count == 1 ? "1 build waiting for a turn" : "\(waiting.count) builds waiting for a turn") {
+                    Text("\(running) of \(model.settings.maxConcurrentBuilds) running")
+                        .font(Lun.callout)
+                        .foregroundStyle(Lun.muted)
+                        .monospacedDigit()
+                }
+                RowGroup(data: waiting.map(Waiting.init)) { item in
+                    HStack(spacing: Lun.space3) {
+                        RowText(title: item.ticket.name, line: line(item.ticket))
+                        Spacer(minLength: 0)
+                        Button("Run now") { model.letThrough(item.ticket) }
+                            .buttonStyle(LunButtonStyle(small: true))
+                            .help("Start It Now, Whatever Else Is Running")
+                    }
+                    .lunRow()
+                    .help(item.ticket.reason.map { "Waiting because \($0)" } ?? "")
+                }
+            }
+        }
+    }
+
+    private struct Waiting: Identifiable {
+        let ticket: BuildGate.Ticket
+        var id: String { ticket.id }
+    }
+
+    /// "swift test · waiting 3 min".
+    private func line(_ ticket: BuildGate.Ticket) -> String {
+        let now = model.snapshot?.system.timestamp ?? Date()
+        let waited = Format.duration(max(0, now.timeIntervalSince(ticket.since)))
+        return [ticket.build, "waiting \(waited)"].compactMap { $0 }.joined(separator: " · ")
     }
 }
 

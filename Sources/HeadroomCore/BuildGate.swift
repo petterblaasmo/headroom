@@ -15,11 +15,22 @@ public enum BuildGate {
         #"^(bash\s+|sh\s+|zsh\s+)?(\./)?[\w./-]*build\.sh\b"#,
     ].map { try! NSRegularExpression(pattern: $0) }
 
-    public static func isHeavyBuild(_ command: String) -> Bool {
-        segments(of: command).contains { segment in
+    public static func isHeavyBuild(_ command: String) -> Bool { heavyPart(of: command) != nil }
+
+    /// The part of a command that is the build: `swift test` out of `cd app && swift test 2>&1 | tail`.
+    public static func heavyPart(of command: String) -> String? {
+        segments(of: command).first { segment in
             let range = NSRange(segment.startIndex..., in: segment)
             return heavyPatterns.contains { $0.firstMatch(in: segment, range: range) != nil }
         }
+        // Where its output goes is not part of what it is.
+        .map { $0.replacingOccurrences(of: #"\s+\d*[<>].*$"#, with: "", options: .regularExpression) }
+    }
+
+    /// What to call the checkout a build runs in: "my-app · feat/search", or the folder's name outside a repository.
+    public static func title(cwd: String) -> String {
+        guard let repo = RepoResolver.lookup(cwd) else { return (cwd as NSString).lastPathComponent }
+        return repo.shortName == repo.project ? repo.project : "\(repo.project) · \(repo.shortName)"
     }
 
     /// Splits a shell command into the commands it runs, without quoted text or heredoc bodies,
@@ -51,14 +62,26 @@ public enum BuildGate {
         public var since: Date
         public var cwd: String
         public var command: String
+        /// The build itself, without what the agent wrapped around it: "swift test".
+        public var build: String?
+        /// The checkout by name: "my-app · feat/search".
+        public var title: String?
+        /// Why it is waiting, as the gate last put it.
+        public var reason: String?
 
-        public init(id: String = UUID().uuidString, pid: Int32, since: Date = Date(), cwd: String, command: String) {
+        public init(id: String = UUID().uuidString, pid: Int32, since: Date = Date(), cwd: String, command: String,
+                    build: String? = nil, title: String? = nil, reason: String? = nil) {
             self.id = id
             self.pid = pid
             self.since = since
             self.cwd = cwd
             self.command = command
+            self.build = build
+            self.title = title
+            self.reason = reason
         }
+
+        public var name: String { title ?? (cwd as NSString).lastPathComponent }
     }
 
     public struct State: Codable, Sendable, Equatable {
@@ -66,10 +89,14 @@ public enum BuildGate {
         public var reservations: [Ticket] = []
         /// Agents waiting for a slot, oldest first.
         public var waiting: [Ticket] = []
+        /// Waiting builds a person said to run now, whatever else is running. Optional so a state file
+        /// written by an older version still decodes.
+        public var passes: [String]?
 
-        public init(reservations: [Ticket] = [], waiting: [Ticket] = []) {
+        public init(reservations: [Ticket] = [], waiting: [Ticket] = [], passes: [String]? = nil) {
             self.reservations = reservations
             self.waiting = waiting
+            self.passes = passes
         }
     }
 
@@ -85,6 +112,8 @@ public enum BuildGate {
     /// build that ends frees its slot without any bookkeeping.
     public static func decide(ticket: Ticket, state: State, runningBuilds: [Cause], pressure: MemoryPressure,
                               settings: HeadroomSettings, now: Date = Date()) -> Verdict {
+        // A person's word goes before the count and before memory: it is their Mac.
+        if state.passes?.contains(ticket.id) == true { return .admit }
         let reserved = state.reservations.filter { now.timeIntervalSince($0.since) < reservationLifetime }.count
         let used = runningBuilds.count + reserved
         let free = settings.maxConcurrentBuilds - used
@@ -121,9 +150,21 @@ public enum BuildGate {
         let now = Date()
         state.reservations.removeAll { now.timeIntervalSince($0.since) >= reservationLifetime }
         state.waiting.removeAll { kill($0.pid, 0) != 0 } // waiters whose hook process died
+        if let passes = state.passes {
+            let kept = passes.filter { id in state.waiting.contains { $0.id == id } }
+            state.passes = kept.isEmpty ? nil : kept
+        }
         let result = try body(&state)
         try JSONEncoder.gate.encode(state).write(to: stateFile, options: .atomic)
         return result
+    }
+
+    /// Lets a waiting build start the next time its hook looks, within a few seconds.
+    public static func letThrough(_ id: String) throws {
+        try withState { state in
+            guard state.waiting.contains(where: { $0.id == id }) else { return }
+            state.passes = (state.passes ?? []) + [id]
+        }
     }
 
     public static func readState() -> State {

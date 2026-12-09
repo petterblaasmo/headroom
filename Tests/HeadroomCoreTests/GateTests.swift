@@ -104,3 +104,23 @@ private func build(_ pid: Int32) -> Cause {
     #expect(groups.last?["hooks"]?.arrayValue?.first?["timeout"] == .number("540"))
     #expect(HookInstaller.removing(from: once) == original)
 }
+
+@Test func aBuildAPersonLetThroughStartsWhateverElseIsRunning() throws {
+    let waiting = BuildGate.Ticket(id: "a", pid: 1, cwd: "/w", command: "swift build")
+    var state = BuildGate.State(waiting: [waiting])
+    var settings = HeadroomSettings()
+    settings.maxConcurrentBuilds = 0
+    #expect(BuildGate.decide(ticket: waiting, state: state, runningBuilds: [], pressure: .critical, settings: settings) != .admit)
+    state.passes = ["a"]
+    #expect(BuildGate.decide(ticket: waiting, state: state, runningBuilds: [], pressure: .critical, settings: settings) == .admit)
+    // A state file from before there were passes still reads.
+    let old = Data(#"{"reservations":[],"waiting":[]}"#.utf8)
+    #expect(try JSONDecoder.gate.decode(BuildGate.State.self, from: old) == BuildGate.State())
+}
+
+@Test func theBuildIsPickedOutOfWhatTheAgentWrappedAroundIt() {
+    #expect(BuildGate.heavyPart(of: "cd ~/app && swift test 2>&1 | tail -5") == "swift test")
+    #expect(BuildGate.heavyPart(of: "git status") == nil)
+    #expect(BuildGate.Ticket(pid: 1, cwd: "/Users/me/Sites/shop", command: "x").name == "shop")
+    #expect(BuildGate.Ticket(pid: 1, cwd: "/w", command: "x", title: "shop · main").name == "shop · main")
+}

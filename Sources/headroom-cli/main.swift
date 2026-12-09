@@ -10,6 +10,7 @@ usage: headroom <command>
   delete-key               Remove the stored key (Headroom then uses Claude Code)
   gate                     Claude Code PreToolUse hook: hold heavy builds until a slot is free
   gate-status              Show build slots, reservations and waiting agents
+  gate-pass                Let every waiting build start now
   install-hook             Add the gate hook to Claude Code's settings.json
   uninstall-hook           Remove it again
   mcp                      MCP server (stdio) with a machine_status tool for agents
@@ -112,22 +113,28 @@ func gate() async {
     let settings = HeadroomSettings.load()
     guard settings.gateEnabled, ProcessInfo.processInfo.environment["HEADROOM_GATE"] != "off" else { exit(0) }
 
-    let ticket = BuildGate.Ticket(pid: getpid(), cwd: json["cwd"] as? String ?? "", command: String(command.prefix(200)))
+    let cwd = json["cwd"] as? String ?? ""
+    var ticket = BuildGate.Ticket(pid: getpid(), cwd: cwd, command: String(command.prefix(200)),
+                                  build: BuildGate.heavyPart(of: command).map { String($0.prefix(60)) }, title: BuildGate.title(cwd: cwd))
     let monitor = Monitor(thresholds: settings.thresholds)
     let started = Date()
     var reason = ""
+    var passed = false
     while true {
         let snapshot = await monitor.quickSample()
         guard let verdict = try? BuildGate.withState({ state -> BuildGate.Verdict in
             let verdict = BuildGate.decide(ticket: ticket, state: state, runningBuilds: snapshot.builds,
                                            pressure: snapshot.system.pressure, settings: settings)
+            passed = state.passes?.contains(ticket.id) == true
+            state.passes?.removeAll { $0 == ticket.id }
             state.waiting.removeAll { $0.id == ticket.id }
             switch verdict {
             case .admit:
                 var reservation = ticket
                 reservation.since = Date()
                 state.reservations.append(reservation)
-            case .wait:
+            case .wait(let why):
+                ticket.reason = why
                 if Date().timeIntervalSince(started) < Double(settings.maxWaitSeconds) {
                     state.waiting.insert(ticket, at: state.waiting.firstIndex { $0.since > ticket.since } ?? state.waiting.endIndex)
                 }
@@ -141,7 +148,8 @@ func gate() async {
             // Only when the gate itself made it wait; a slow sample is not worth telling the agent about.
             if waited > 5, !reason.isEmpty {
                 recordHold(ticket, started: started, waited: waited)
-                hookOutput(["additionalContext": "Headroom held this build for \(Format.duration(waited)) because \(reason). It ran once a slot was free."])
+                let end = passed ? "The user then let it through." : "It ran once a slot was free."
+                hookOutput(["additionalContext": "Headroom held this build for \(Format.duration(waited)) because \(reason). \(end)"])
             }
             exit(0)
         case let .wait(why):
@@ -163,8 +171,7 @@ func gate() async {
 
 /// Writes the wait into the day's record, for the menu's tally. Best effort: the gate never fails over it.
 func recordHold(_ ticket: BuildGate.Ticket, started: Date, waited: TimeInterval) {
-    let folder = (ticket.cwd as NSString).lastPathComponent
-    History()?.record(HistoryEvent(at: started, kind: .hold, subject: folder, seconds: waited))
+    History()?.record(HistoryEvent(at: started, kind: .hold, subject: ticket.name, seconds: waited))
 }
 
 func hookOutput(_ fields: [String: String]) {
@@ -416,6 +423,10 @@ case "delete-key":
     print(APIKeyStore.delete() ? "Removed." : "No key was stored.")
 case "gate":
     await gate()
+case "gate-pass":
+    let waiting = BuildGate.readState().waiting
+    for ticket in waiting { try? BuildGate.letThrough(ticket.id) }
+    print(waiting.isEmpty ? "Nothing is waiting." : "Let \(waiting.count) through: " + waiting.map(\.name).joined(separator: ", "))
 case "gate-status":
     await gateStatus()
 case "mcp":

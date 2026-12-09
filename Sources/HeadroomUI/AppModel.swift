@@ -240,9 +240,22 @@ public final class AppModel {
     func setDemoGate() {
         hookInstalled = true
         gateState = BuildGate.State(waiting: [
-            BuildGate.Ticket(pid: 1, cwd: "/w/feat/export", command: "swift build"),
-            BuildGate.Ticket(pid: 2, cwd: "/w/fix/tabs", command: "swift test"),
+            BuildGate.Ticket(pid: 1, since: Date().addingTimeInterval(-190), cwd: "/w/feat/export", command: "swift build",
+                             build: "swift build", title: "my-app · feat/export", reason: "2 of 2 build slots are in use"),
+            BuildGate.Ticket(pid: 2, since: Date().addingTimeInterval(-40), cwd: "/w/fix/tabs", command: "npm run build",
+                             build: "npm run build", title: "website · fix/tabs", reason: "1 other build is queued first"),
         ])
+    }
+
+    /// Lets a waiting build start now, whatever else is running. Its hook notices within a few seconds.
+    public func letThrough(_ ticket: BuildGate.Ticket) {
+        guard !onlyWatches else { return }
+        do {
+            try BuildGate.letThrough(ticket.id)
+            show(toast: "Starting \(ticket.name)")
+        } catch {
+            notice = "Couldn’t reach the build gate."
+        }
     }
 
     /// For screenshots and previews: something paused 40 seconds ago, without touching a process.
