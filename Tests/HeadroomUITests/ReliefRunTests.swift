@@ -1,0 +1,102 @@
+import Foundation
+import HeadroomCore
+import Testing
+@testable import HeadroomUI
+
+private let gb: UInt64 = 1_073_741_824
+
+/// The whole way from a strained sample to a frozen process and back, on processes the test starts itself.
+/// `Relief`'s own tests cover when to step in; this covers that the app then does it.
+@MainActor
+@Suite struct ReliefRunTests {
+    @Test(.enabled(if: HeadroomSettings.load().stepsIn, "Make Room Automatically is switched off on this Mac"))
+    func freezesTheHeaviestBuildAndLetsItGoWhenThereIsRoom() async throws {
+        let heavy = try sleeper(), light = try sleeper()
+        defer {
+            for process in [heavy, light] {
+                kill(process.processIdentifier, SIGCONT)
+                process.terminate()
+            }
+        }
+        let model = AppModel()
+        // Nothing of this goes into the Mac's real history.
+        model.recordsHistory = false
+        model.actsInTests = true
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        func sample(_ pressure: MemoryPressure) {
+            now.addTimeInterval(3)
+            let causes = [build(heavy.processIdentifier, memory: 5 * gb), build(light.processIdentifier, memory: 3 * gb)]
+            model.considerRelief(Snapshot(system: stats(pressure, at: now), causes: causes, findings: [], topProcesses: []))
+        }
+
+        for _ in 0..<7 { sample(.warning) }
+        #expect(model.holds.map(\.pids) == [[heavy.processIdentifier]])
+        #expect(model.paused.values.map { $0 } == [[heavy.processIdentifier]])
+        #expect(await settles(heavy, stopped: true))
+        #expect(await settles(light, stopped: false))
+
+        for _ in 0..<12 { sample(.normal) }
+        #expect(model.holds.isEmpty)
+        #expect(model.paused.isEmpty)
+        #expect(await settles(heavy, stopped: false))
+    }
+
+    @Test func leavesProcessesAloneOutsideTheInstalledApp() async throws {
+        let heavy = try sleeper(), light = try sleeper()
+        defer { for process in [heavy, light] { process.terminate() } }
+        let model = AppModel()
+        model.recordsHistory = false
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        for _ in 0..<10 {
+            now.addTimeInterval(3)
+            let causes = [build(heavy.processIdentifier, memory: 5 * gb), build(light.processIdentifier, memory: 3 * gb)]
+            model.considerRelief(Snapshot(system: stats(.warning, at: now), causes: causes, findings: [], topProcesses: []))
+        }
+        #expect(model.holds.isEmpty)
+        #expect(model.paused.isEmpty)
+        #expect(await settles(heavy, stopped: false))
+    }
+}
+
+/// A process that does nothing, standing in for a build.
+private func sleeper() throws -> Process {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+    process.arguments = ["60"]
+    try process.run()
+    return process
+}
+
+/// Whether the process is stopped (or not) within a second: a signal takes a moment to show in its state.
+private func settles(_ process: Process, stopped: Bool) async -> Bool {
+    for _ in 0..<20 {
+        if isStopped(process.processIdentifier) == stopped { return true }
+        try? await Task.sleep(for: .milliseconds(50))
+    }
+    return false
+}
+
+private func isStopped(_ pid: Int32) -> Bool {
+    let ps = Process()
+    let pipe = Pipe()
+    ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+    ps.arguments = ["-o", "state=", "-p", "\(pid)"]
+    ps.standardOutput = pipe
+    guard (try? ps.run()) != nil else { return false }
+    ps.waitUntilExit()
+    let state = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    return state.hasPrefix("T")
+}
+
+private func build(_ pid: Int32, memory: UInt64) -> Cause {
+    Cause(id: "build:\(pid)", kind: .build, title: "Swift build", detail: "app · branch-\(pid)", anchorPID: pid, pids: [pid],
+          repo: nil, agentName: "claude", appPath: nil, footprint: memory, cpuPercent: 400, diskWritePerSec: 0)
+}
+
+private func stats(_ pressure: MemoryPressure, at timestamp: Date) -> SystemStats {
+    SystemStats(timestamp: timestamp, cores: 18, physicalMemory: 24 * gb, usedMemory: 20 * gb, appMemory: 10 * gb,
+                wiredMemory: 8 * gb, compressedMemory: 2 * gb, cachedFiles: gb, freeMemoryPercent: 25, pressure: pressure,
+                swapUsed: 0, swapTotal: 13 * gb, swapInPerSec: 0, swapOutPerSec: 0,
+                cpuUser: 0.3, cpuSystem: 0.6, loadAverage: 70, diskReadPerSec: 0, diskWritePerSec: 0,
+                diskWrittenSinceBoot: 10 * gb, uptime: 86_400, diskFree: 500 * gb, diskTotal: 1_000 * gb)
+}

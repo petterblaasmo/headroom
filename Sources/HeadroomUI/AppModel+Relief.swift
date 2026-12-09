@@ -7,7 +7,7 @@ import UserNotifications
 extension AppModel {
     /// Whether this run may signal real processes: the installed app watching the real Mac, never a demo,
     /// a render or a test, whose process ids are made up.
-    var actsOnProcesses: Bool { isBundled && recordsHistory && !onlyWatches }
+    var actsOnProcesses: Bool { actsInTests || (isBundled && recordsHistory && !onlyWatches) }
 
     func considerRelief(_ next: Snapshot) {
         guard actsOnProcesses else { return }
