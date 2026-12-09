@@ -23,6 +23,8 @@ public final class AppModel {
     // Stepping in by itself; the logic is in AppModel+Relief.swift.
     /// The workloads Headroom froze on its own to make room.
     public internal(set) var holds: [Relief.Hold] = []
+    /// Set by anything that only draws the menu: nothing is paused, resumed or removed on its own then.
+    @ObservationIgnored public var onlyWatches = false
     @ObservationIgnored var relief = Relief()
     @ObservationIgnored var lastReliefNotice: Date?
     /// Something that went wrong with an action; stays until the next one.
@@ -62,6 +64,15 @@ public final class AppModel {
     public internal(set) var cleaning: (done: Int, total: Int)?
     public internal(set) var cleanResult: CleanResult?
     public var confirmingClean = false
+    /// The question before the daily clean is switched on.
+    public var confirmingAutoClean = false
+    /// When the daily clean last ran, and what it freed.
+    public internal(set) var lastAutoClean: Date? = UserDefaults.standard.object(forKey: "lastAutoClean") as? Date {
+        didSet { UserDefaults.standard.set(lastAutoClean, forKey: "lastAutoClean") }
+    }
+    public internal(set) var lastAutoCleanBytes = UInt64(max(0, UserDefaults.standard.integer(forKey: "lastAutoCleanBytes"))) {
+        didSet { UserDefaults.standard.set(Int(clamping: lastAutoCleanBytes), forKey: "lastAutoCleanBytes") }
+    }
     // History and the Ask box; the logic is in AppModel+Ask.swift.
     @ObservationIgnored let history = History()
     @ObservationIgnored var recordsHistory = true
@@ -172,6 +183,7 @@ public final class AppModel {
         trackSlowdown(next)
         considerAutoExplain(next)
         considerDiskScan(next)
+        considerAutoClean()
         recordMinute(next)
     }
 

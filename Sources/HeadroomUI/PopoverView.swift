@@ -52,8 +52,13 @@ public struct PopoverView: View {
         .animation(reduceMotion ? nil : Lun.settle, value: model.toast)
         .animation(reduceMotion ? nil : Lun.glide, value: strained)
         .onExitCommand { if model.page != .overview { model.page = .overview } }
+        // A question left unanswered is a no.
+        .onChange(of: model.page) { _, page in if page != .disk { model.confirmingAutoClean = false } }
         // Opening the menu again starts from the overview, unless something is still running on another page.
-        .onDisappear { if model.cleaning == nil && !model.isAsking { model.page = .overview } }
+        .onDisappear {
+            model.confirmingAutoClean = false
+            if model.cleaning == nil && !model.isAsking { model.page = .overview }
+        }
         // The copy is English; keep dates and numbers from switching to the system language.
         .environment(\.locale, Locale(identifier: "en_GB"))
     }
@@ -372,6 +377,15 @@ struct SettingsMenu: View {
                 Toggle("Make Room Automatically", isOn: Binding { model.settings.stepsIn } set: { model.settings.autoRelief = $0 })
                 Toggle("Explain Slowdowns Automatically", isOn: $model.autoExplain)
                 Button("Free Up Space…") { model.page = .disk }
+                Toggle("Clean Up Every Day…", isOn: Binding { model.settings.cleansUp } set: { on in
+                    if on {
+                        // The question is asked on the page that shows what would go.
+                        model.page = .disk
+                        model.confirmingAutoClean = true
+                    } else {
+                        model.turnOffAutoClean()
+                    }
+                })
                 Divider()
                 Toggle("Build Gate", isOn: $model.settings.gateEnabled)
                 Picker("Builds at Once", selection: $model.settings.maxConcurrentBuilds) {

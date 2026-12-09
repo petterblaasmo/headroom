@@ -13,6 +13,7 @@ struct JanitorView: View {
             if let report = model.diskReport {
                 summary(report)
                 AdviceRow(model: model)
+                AutoCleanRow(model: model)
                 if let failures = model.cleanResult?.failures, !failures.isEmpty {
                     VStack(alignment: .leading, spacing: Lun.space1) {
                         ForEach(failures.prefix(3)) { failure in
@@ -166,6 +167,38 @@ struct AdviceRow: View {
     }
 }
 
+/// The daily clean as one row: what it does, and its switch. Turning it on asks first, in the foot.
+struct AutoCleanRow: View {
+    let model: AppModel
+
+    var body: some View {
+        let on = model.settings.cleansUp
+        HStack(spacing: Lun.space3) {
+            RowText(title: on ? "Cleans up by itself" : "Clean up by itself", line: line, lineLimit: 2)
+            if on {
+                Button("Turn Off") { model.turnOffAutoClean() }
+                    .buttonStyle(LunButtonStyle(small: true))
+            } else if !model.confirmingAutoClean {
+                Button("Turn On…") {
+                    model.confirmingClean = false
+                    model.confirmingAutoClean = true
+                }
+                .buttonStyle(LunButtonStyle(small: true))
+            }
+        }
+        .lunRow()
+        .lunCard()
+    }
+
+    private var line: String {
+        guard model.settings.cleansUp else { return "Once a day, what is safe to remove" }
+        guard let last = model.lastAutoClean else { return "Once a day, starting with a fresh scan" }
+        let when = Date.RelativeFormatStyle(presentation: .named, locale: Locale(identifier: "en_GB")).format(last)
+        let freed = model.lastAutoCleanBytes > 0 ? "Freed \(Format.bytes(model.lastAutoCleanBytes))" : "Found nothing to remove"
+        return "\(freed) \(when) · runs once a day"
+    }
+}
+
 struct CleanupRow: View {
     let item: CleanupItem
     let selected: Bool
@@ -242,6 +275,22 @@ struct Foot: View {
                         .foregroundStyle(Lun.muted)
                         .monospacedDigit()
                 }
+            } else if model.confirmingAutoClean {
+                let picks = model.autoCleanPicks
+                VStack(alignment: .leading, spacing: Lun.space1) {
+                    Text("Remove what is safe every day?")
+                        .font(Lun.body)
+                    Text(daily(picks))
+                        .font(Lun.callout)
+                        .foregroundStyle(Lun.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: Lun.space1) {
+                    Button("Turn On") { model.turnOnAutoClean() }
+                        .buttonStyle(LunButtonStyle(kind: .filled))
+                    Button("Not now") { model.confirmingAutoClean = false }
+                        .buttonStyle(LunButtonStyle(kind: .plain))
+                }
             } else if model.confirmingClean {
                 VStack(alignment: .leading, spacing: Lun.space1) {
                     Text("Remove \(Format.bytes(model.selectedBytes)) for good?")
@@ -265,7 +314,10 @@ struct Foot: View {
                         .monospacedDigit()
                     Spacer()
                     if !items.isEmpty && !model.isScanning {
-                        Button("Remove…") { model.confirmingClean = true }
+                        Button("Remove…") {
+                            model.confirmingAutoClean = false
+                            model.confirmingClean = true
+                        }
                             .buttonStyle(LunButtonStyle(kind: .filled))
                     }
                 }
@@ -275,6 +327,15 @@ struct Foot: View {
         .padding(.leading, Lun.space4)
         .padding(.trailing, Lun.space2)
         .padding(.bottom, Lun.space2)
+    }
+
+    /// What switching the daily clean on does first, and from then on.
+    private func daily(_ picks: [CleanupItem]) -> String {
+        let bytes = picks.reduce(0) { $0 + $1.bytes }
+        // "About", because the run starts with a fresh scan and removes what that one finds.
+        let first = picks.isEmpty ? "Nothing goes right now, then"
+            : "About \(Format.bytes(bytes)) goes now (\(AutoClean.describe(picks))), then"
+        return "\(first) whatever turns safe each day. Branches and commits stay. Nothing goes to the Bin."
     }
 
     private func consequence(_ items: [CleanupItem]) -> String {

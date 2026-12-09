@@ -13,6 +13,9 @@ public struct HeadroomSettings: Codable, Sendable, Equatable {
     /// Whether Headroom pauses agents' builds by itself when memory runs short. Nil means yes.
     /// Optional so older settings files still decode.
     public var autoRelief: Bool?
+    /// Whether Headroom removes what a daily scan marks safe without asking. Nil means no: only the person
+    /// turns this on, after seeing what the first run takes. Optional so older settings files still decode.
+    public var autoClean: Bool?
 
     public init() {}
 
@@ -37,6 +40,7 @@ public struct HeadroomSettings: Codable, Sendable, Equatable {
     }
 
     public var stepsIn: Bool { autoRelief ?? true }
+    public var cleansUp: Bool { autoClean ?? false }
 
     public var thresholds: Thresholds {
         var thresholds = Thresholds()

@@ -9,7 +9,8 @@ enum Entry {
         if let index = arguments.firstIndex(of: "--render"), index + 1 < arguments.count {
             let page: AppModel.Page = arguments.contains("disk") ? .disk : arguments.contains("ask") ? .ask : .overview
             Renderer.run(output: arguments[index + 1], dark: arguments.contains("--dark"), demo: arguments.contains("--demo"),
-                         calm: arguments.contains("--calm"), paused: arguments.contains("--paused"), page: page)
+                         calm: arguments.contains("--calm"), paused: arguments.contains("--paused"), page: page,
+                         confirmDaily: arguments.contains("--confirm-daily"))
             return
         }
         HeadroomApp.main()

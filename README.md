@@ -7,7 +7,7 @@ Menu bar app that explains why your Mac is slow, with AI, and keeps coding agent
 - **Agents by name.** Memory is counted per agent session and checkout ("my-app · feat/search: build, 4 test browsers"), not per app that happens to host the agents. Each row has the one thing to do: pause what the agent runs (the agent keeps its place), resume it, or end a dev server nothing has used for an hour.
 - **Today** draws memory through the day with the slow stretches lit, and lists each one with its reason, so "why was it slow earlier?" is answered before you ask.
 - **Build gate** is a Claude Code hook that queues agents' heavy builds when the Mac is full (default: 2 at a time).
-- **Free up space** finds finished worktrees, idle build output, Xcode leftovers, simulators and caches, and removes what you pick.
+- **Free up space** finds finished worktrees, idle build output, Xcode leftovers, simulators and caches, and removes what you pick. Switched on, it does this by itself once a day: finished worktrees and idle build folders that a fresh scan marks safe, and caches unused for a week.
 - **Ask** answers questions like "why was it slow at two?" from two weeks of minute-by-minute history.
 
 ## Install
@@ -36,7 +36,7 @@ Claude is reached through your Claude Code login. `headroom set-key` stores an A
 
 - A worktree goes whole only when its PR is merged or closed (or HEAD is already in main), it has no uncommitted changes, nothing has used it for 3 days and no process is working in it. It goes through `git worktree remove` without `--force`; the branch and its commits stay.
 - Build output (`.build`, `node_modules`, `.next`…) is deleted only while git still ignores it and tracks nothing inside.
-- Anything used in the last day, or with a process in it, is kept. Nothing is removed without a confirm.
+- Anything used in the last day, or with a process in it, is kept. Nothing is removed without a confirm; the daily clean is off until you switch it on, and its confirm says what the first run takes.
 - Sizes are what deleting frees: APFS clones and hard links shared with other files don't count.
 
 ## Privacy
