@@ -8,9 +8,16 @@ usage: headroom <command>
   explain [--effort LEVEL] Ask Claude why, and what to do (default effort: medium)
   set-key                  Store an Anthropic API key in the keychain (reads stdin)
   delete-key               Remove the stored key (Headroom then uses Claude Code)
+  gate                     Claude Code PreToolUse hook: hold heavy builds until a slot is free
+  gate-status              Show build slots, reservations and waiting agents
+  install-hook             Add the gate hook to Claude Code's settings.json
+  uninstall-hook           Remove it again
+  mcp                      MCP server (stdio) with a machine_status tool for agents
 """
 
-func printStatus(_ snapshot: Snapshot) {
+func statusText(_ snapshot: Snapshot) -> String {
+    var lines: [String] = []
+    func print(_ line: String = "") { lines.append(line) }
     let s = snapshot.system
     print("Headroom: \(snapshot.severity.label.uppercased())")
     print("Memory  \(Format.bytes(s.usedMemory)) of \(Format.bytes(s.physicalMemory)) used · pressure \(s.pressure.rawValue) · "
@@ -32,6 +39,12 @@ func printStatus(_ snapshot: Snapshot) {
         let detail = cause.detail.isEmpty ? "" : " · \(cause.detail)"
         print("  \(memory) \(cpu) \(cause.title)\(detail)")
     }
+    let settings = HeadroomSettings.load()
+    if settings.gateEnabled {
+        let state = BuildGate.readState()
+        print("\nBuild gate: \(snapshot.builds.count) of \(settings.maxConcurrentBuilds) slots used, \(state.waiting.count) waiting")
+    }
+    return lines.joined(separator: "\n")
 }
 
 func status(json: Bool) async {
@@ -46,7 +59,7 @@ func status(json: Bool) async {
         if let data = try? encoder.encode(snapshot) { FileHandle.standardOutput.write(data) }
         print()
     } else {
-        printStatus(snapshot)
+        print(statusText(snapshot))
     }
 }
 
@@ -83,6 +96,126 @@ func explain(effort: String) async {
     }
 }
 
+/// The PreToolUse hook. Every failure path exits 0 with no output, so a Headroom bug never blocks an agent.
+func gate() async {
+    let input = FileHandle.standardInput.readDataToEndOfFile()
+    guard let json = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
+          json["tool_name"] as? String == "Bash",
+          let command = (json["tool_input"] as? [String: Any])?["command"] as? String,
+          BuildGate.isHeavyBuild(command) else { exit(0) }
+    let settings = HeadroomSettings.load()
+    guard settings.gateEnabled, ProcessInfo.processInfo.environment["HEADROOM_GATE"] != "off" else { exit(0) }
+
+    let ticket = BuildGate.Ticket(pid: getpid(), cwd: json["cwd"] as? String ?? "", command: String(command.prefix(200)))
+    let monitor = Monitor(thresholds: settings.thresholds)
+    let started = Date()
+    var reason = ""
+    while true {
+        let snapshot = await monitor.quickSample()
+        guard let verdict = try? BuildGate.withState({ state -> BuildGate.Verdict in
+            let verdict = BuildGate.decide(ticket: ticket, state: state, runningBuilds: snapshot.builds,
+                                           pressure: snapshot.system.pressure, settings: settings)
+            state.waiting.removeAll { $0.id == ticket.id }
+            switch verdict {
+            case .admit:
+                var reservation = ticket
+                reservation.since = Date()
+                state.reservations.append(reservation)
+            case .wait:
+                if Date().timeIntervalSince(started) < Double(settings.maxWaitSeconds) {
+                    state.waiting.insert(ticket, at: state.waiting.firstIndex { $0.since > ticket.since } ?? state.waiting.endIndex)
+                }
+            }
+            return verdict
+        }) else { exit(0) }
+
+        let waited = Date().timeIntervalSince(started)
+        switch verdict {
+        case .admit:
+            if waited > 5 {
+                hookOutput(["additionalContext": "Headroom held this build for \(Format.duration(waited)) because \(reason). It ran once a slot was free."])
+            }
+            exit(0)
+        case let .wait(why):
+            reason = why
+            if waited >= Double(settings.maxWaitSeconds) {
+                hookOutput([
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": "Headroom's build gate held this build for \(Format.duration(waited)): \(why). "
+                        + "This Mac swaps heavily when more builds run at once. Wait a few minutes and run it again, "
+                        + "or ask the user to raise the limit in Headroom.",
+                ])
+                exit(0)
+            }
+            try? await Task.sleep(for: .seconds(4))
+        }
+    }
+}
+
+func hookOutput(_ fields: [String: String]) {
+    var specific: [String: String] = ["hookEventName": "PreToolUse"]
+    specific.merge(fields) { _, new in new }
+    if let data = try? JSONSerialization.data(withJSONObject: ["hookSpecificOutput": specific], options: [.withoutEscapingSlashes]) {
+        FileHandle.standardOutput.write(data)
+    }
+}
+
+func gateStatus() async {
+    let settings = HeadroomSettings.load()
+    let snapshot = await Monitor().quickSample()
+    let state = BuildGate.readState()
+    print("Build gate \(settings.gateEnabled ? "on" : "off"): \(snapshot.builds.count) running, \(state.reservations.count) starting, "
+        + "\(settings.maxConcurrentBuilds) allowed, waits up to \(Format.duration(Double(settings.maxWaitSeconds)))")
+    for build in snapshot.builds { print("  running   \(build.title) · \(build.detail)") }
+    for ticket in state.reservations { print("  starting  \(ticket.command) (\(ticket.cwd))") }
+    for ticket in state.waiting { print("  waiting   \(ticket.command) (\(ticket.cwd)), since \(ticket.since.formatted(date: .omitted, time: .standard))") }
+}
+
+/// Minimal MCP server over stdio (newline-delimited JSON-RPC) exposing one read-only tool.
+func mcp() async {
+    func send(_ object: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: object) else { return }
+        FileHandle.standardOutput.write(data + Data("\n".utf8))
+    }
+    let monitor = Monitor(thresholds: HeadroomSettings.load().thresholds)
+    _ = await monitor.sample()
+    while let line = readLine() {
+        guard let request = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+              let method = request["method"] as? String else { continue }
+        guard let id = request["id"] else { continue } // notifications need no reply
+        switch method {
+        case "initialize":
+            let params = request["params"] as? [String: Any]
+            send(["jsonrpc": "2.0", "id": id, "result": [
+                "protocolVersion": params?["protocolVersion"] as? String ?? "2025-06-18",
+                "capabilities": ["tools": [String: Any]()],
+                "serverInfo": ["name": "headroom", "version": "0.1"],
+            ]])
+        case "ping":
+            send(["jsonrpc": "2.0", "id": id, "result": [String: Any]()])
+        case "tools/list":
+            send(["jsonrpc": "2.0", "id": id, "result": ["tools": [[
+                "name": "machine_status",
+                "description": "Memory, swap, CPU and disk pressure on this Mac, what is causing it, and how many build slots are free. "
+                    + "Check before starting a heavy build or test run, especially when other agents are working in parallel.",
+                "inputSchema": ["type": "object", "properties": [String: Any]()],
+            ]]]])
+        case "tools/call":
+            try? await Task.sleep(for: .seconds(1)) // rates need two samples a moment apart
+            let snapshot = await monitor.sample()
+            send(["jsonrpc": "2.0", "id": id, "result": ["content": [["type": "text", "text": statusText(snapshot)]]]])
+        default:
+            send(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Unknown method \(method)"]])
+        }
+    }
+}
+
+func cliPath() -> String {
+    let link = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/headroom").path
+    if FileManager.default.isExecutableFile(atPath: link) { return link }
+    return URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().path
+}
+
 func option(_ name: String, in arguments: [String]) -> String? {
     guard let index = arguments.firstIndex(of: name), index + 1 < arguments.count else { return nil }
     return arguments[index + 1]
@@ -103,6 +236,29 @@ case "set-key":
     print("Saved. Headroom now uses the Claude API.")
 case "delete-key":
     print(APIKeyStore.delete() ? "Removed." : "No key was stored.")
+case "gate":
+    await gate()
+case "gate-status":
+    await gateStatus()
+case "mcp":
+    await mcp()
+case "install-hook":
+    do {
+        // The hook outlives the gate's own wait so Claude Code never cuts it off first.
+        let file = try HookInstaller.install(cli: cliPath(), timeout: HeadroomSettings.load().maxWaitSeconds + 60)
+        print("Build gate hook installed in \(file.path). New Claude Code sessions will use it.")
+    } catch {
+        FileHandle.standardError.write(Data("Could not update settings: \(error)\n".utf8))
+        exit(1)
+    }
+case "uninstall-hook":
+    do {
+        let file = try HookInstaller.uninstall()
+        print("Build gate hook removed from \(file.path).")
+    } catch {
+        FileHandle.standardError.write(Data("Could not update settings: \(error)\n".utf8))
+        exit(1)
+    }
 default:
     FileHandle.standardError.write(Data((usage + "\n").utf8))
     exit(arguments.isEmpty ? 0 : 64)

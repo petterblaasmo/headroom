@@ -1,0 +1,106 @@
+import Foundation
+import Testing
+@testable import HeadroomCore
+
+@Test(arguments: [
+    "swift build", "swift build -c release --product Search", "cd ~/w/t3-1 && swift test --filter X",
+    "./build.sh", "bash scripts/build.sh release", "xcodebuild -scheme Lun build", "pnpm build", "npm run build",
+    "CI=1 swift build", "time swift build -j 8", "cargo test", "npx next build",
+])
+func recognisesHeavyBuilds(_ command: String) {
+    #expect(BuildGate.isHeavyBuild(command))
+}
+
+@Test(arguments: [
+    "git commit -m \"fix swift build\"", "echo swift build", "swift --version", "xcodebuild -list", "ls build",
+    "grep -r 'swift build' .", "pnpm dev", "swift package resolve", "rg build.sh",
+    "git commit -F - <<'EOF'\nfix: speed up swift build\n\nswift build is slow\nEOF",
+])
+func ignoresEverythingElse(_ command: String) {
+    #expect(!BuildGate.isHeavyBuild(command))
+}
+
+private func build(_ pid: Int32) -> Cause {
+    Cause(id: "build:\(pid)", kind: .build, title: "Swift build", detail: "", anchorPID: pid, pids: [pid],
+          repo: RepoInfo(root: "/w", project: "app", branch: "b\(pid)", isWorktree: true), agentName: "claude",
+          appPath: nil, footprint: 0, cpuPercent: 0, diskWritePerSec: 0)
+}
+
+@Test func admitsWhenASlotIsFree() {
+    let ticket = BuildGate.Ticket(pid: 1, cwd: "/w", command: "swift build")
+    let verdict = BuildGate.decide(ticket: ticket, state: .init(), runningBuilds: [build(10)], pressure: .warning,
+                                   settings: HeadroomSettings())
+    #expect(verdict == .admit)
+}
+
+@Test func waitsWhenSlotsAreFullOrMemoryIsCritical() {
+    let ticket = BuildGate.Ticket(pid: 1, cwd: "/w", command: "swift build")
+    let full = BuildGate.decide(ticket: ticket, state: .init(), runningBuilds: [build(10), build(11)], pressure: .normal,
+                                settings: HeadroomSettings())
+    #expect(full == .wait("2 of 2 build slots are in use (Swift build b10, Swift build b11)"))
+    let critical = BuildGate.decide(ticket: ticket, state: .init(), runningBuilds: [], pressure: .critical, settings: HeadroomSettings())
+    #expect(critical == .wait("memory pressure is critical"))
+}
+
+@Test func freshReservationsHoldSlotsUntilTheBuildShowsUp() {
+    let ticket = BuildGate.Ticket(pid: 1, cwd: "/w", command: "swift build")
+    let starting = BuildGate.Ticket(pid: 2, since: Date().addingTimeInterval(-10), cwd: "/v", command: "swift build")
+    let stale = BuildGate.Ticket(pid: 3, since: Date().addingTimeInterval(-120), cwd: "/u", command: "swift build")
+    let state = BuildGate.State(reservations: [starting, stale])
+    let verdict = BuildGate.decide(ticket: ticket, state: state, runningBuilds: [build(10)], pressure: .normal, settings: HeadroomSettings())
+    #expect(verdict != .admit)
+}
+
+@Test func waitersGoFirstComeFirstServed() {
+    let first = BuildGate.Ticket(pid: 1, since: Date().addingTimeInterval(-60), cwd: "/a", command: "swift build")
+    let second = BuildGate.Ticket(pid: 2, since: Date().addingTimeInterval(-30), cwd: "/b", command: "swift build")
+    let state = BuildGate.State(waiting: [first, second])
+    // One slot free: only the oldest waiter may take it.
+    let settings = HeadroomSettings()
+    #expect(BuildGate.decide(ticket: second, state: state, runningBuilds: [build(10)], pressure: .normal, settings: settings)
+        == .wait("1 other build is queued first"))
+    #expect(BuildGate.decide(ticket: first, state: state, runningBuilds: [build(10)], pressure: .normal, settings: settings) == .admit)
+}
+
+@Test func orderedJSONRoundTripsClaudeCodeFormatting() throws {
+    let text = """
+    {
+      "hooks": {
+        "SessionStart": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "echo \\"hi\\" | tr a b\\n",
+                "timeout": 10
+              }
+            ]
+          }
+        ]
+      },
+      "enabledPlugins": {},
+      "theme": "dark",
+      "flags": [],
+      "n": -1.5e3,
+      "ok": true,
+      "nothing": null,
+      "emoji": "æøå 🚀"
+    }
+    """
+    #expect(try OrderedJSON.parse(text).serialized() == text)
+}
+
+@Test func hookInstallIsIdempotentAndReversible() throws {
+    let original = try OrderedJSON.parse("""
+    {"theme": "dark", "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "orca"}]}], "Stop": []}}
+    """)
+    let once = HookInstaller.installing(into: original, cli: "/u/.local/bin/headroom", timeout: 540)
+    let twice = HookInstaller.installing(into: once, cli: "/u/.local/bin/headroom", timeout: 540)
+    #expect(once == twice)
+    #expect(HookInstaller.isInstalled(in: once))
+    let groups = once["hooks"]?["PreToolUse"]?.arrayValue ?? []
+    #expect(groups.count == 2)
+    #expect(groups.last?["matcher"] == .string("Bash"))
+    #expect(groups.last?["hooks"]?.arrayValue?.first?["timeout"] == .number("540"))
+    #expect(HookInstaller.removing(from: once) == original)
+}
