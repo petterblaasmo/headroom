@@ -40,7 +40,7 @@ enum Lun {
 
     // Type: San Francisco at the Mac's own sizes. Weight before size.
     /// The one number the menu is about.
-    static let hero = Font.system(size: 34, weight: .semibold)
+    static let hero = Font.system(size: 26, weight: .semibold)
     static let title2 = Font.system(size: 17, weight: .semibold)
     static let title3 = Font.system(size: 15, weight: .medium)
     static let button = Font.system(size: 13, weight: .medium)

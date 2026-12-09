@@ -42,11 +42,12 @@ public struct Relief: Sendable {
             self.since = since
         }
 
-        /// "Its build and 4 test browsers held 6.1 GB and carry on when there is room."
+        /// "The build and 4 test browsers in shop · main held 6.1 GB. They carry on when there is room."
         public var sentence: String {
             let phrase = parts.replacingOccurrences(of: ", ", with: " and ")
             let several = phrase.contains(" and ") || phrase.first?.isNumber == true
-            return "Its \(phrase) held \(Format.bytes(bytes)) and \(several ? "carry" : "carries") on when there is room."
+            return "The \(phrase) in \(title) held \(Format.bytes(bytes)). "
+                + (several ? "They carry" : "It carries") + " on when there is room."
         }
     }
 

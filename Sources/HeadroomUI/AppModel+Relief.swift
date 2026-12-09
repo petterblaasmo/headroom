@@ -65,7 +65,7 @@ extension AppModel {
         if wait {
             history.record(event)
         } else {
-            Task.detached(priority: .utility) { history.record(event) }
+            reloadToday { $0.record(event) }
         }
     }
 

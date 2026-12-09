@@ -153,9 +153,9 @@ private let three: [(Int32, Double)] = [(1, 5), (2, 4), (3, 3)]
     @Test func holdsSayWhatWaits() {
         let now = Date()
         let one = Relief.Hold(id: "a", title: "shop", parts: "build", pids: [], bytes: 5 * gb, since: now)
-        #expect(one.sentence == "Its build held 5.0 GB and carries on when there is room.")
+        #expect(one.sentence == "The build in shop held 5.0 GB. It carries on when there is room.")
         let more = Relief.Hold(id: "a", title: "shop", parts: "build, 4 test browsers", pids: [], bytes: 6 * gb, since: now)
-        #expect(more.sentence == "Its build and 4 test browsers held 6.0 GB and carry on when there is room.")
+        #expect(more.sentence == "The build and 4 test browsers in shop held 6.0 GB. They carry on when there is room.")
     }
 
     @Test func theLedgerLetsGoWhatACrashLeftFrozen() throws {
@@ -184,8 +184,15 @@ private let three: [(Int32, Double)] = [(1, 5), (2, 4), (3, 3)]
         history.record(pause)
         history.record(HistoryEvent(at: now.addingTimeInterval(-40 * 86_400), kind: .hold, subject: "old", seconds: 30))
         #expect(history.events(since: now.addingTimeInterval(-3_600)) == [pause, freed])
+        // The day's tally counts each kind.
+        history.record(HistoryEvent(at: now.addingTimeInterval(-30), kind: .hold, subject: "shop", seconds: 40))
+        history.record(HistoryEvent(at: now.addingTimeInterval(-20), kind: .hold, subject: "shop", seconds: 20))
+        let tally = history.day(since: now.addingTimeInterval(-3_600), now: now).tally
+        #expect(tally == DayTally(buildsHeld: 2, heldSeconds: 60, pauses: 1, pausedSeconds: 95, freedBytes: 21 * gb))
+        #expect(!tally.isEmpty)
+        #expect(DayTally([]).isEmpty)
         history.prune(now: now)
-        #expect(history.events(since: .distantPast) == [pause, freed])
+        #expect(history.events(since: .distantPast).count == 4)
     }
 }
 

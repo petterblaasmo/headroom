@@ -3,9 +3,9 @@ import HeadroomCore
 import ServiceManagement
 import SwiftUI
 
-/// The menu answers two questions: is the Mac slow right now and why, and when was it slow today.
-/// One number leads (the memory still free), the bar under it shows which agents and apps hold the rest,
-/// and the whole menu takes its tint from the answer to the first question.
+/// The menu says what Headroom is doing about the Mac right now, or what it did today, and under that who
+/// holds the memory, with the one thing to do about each. The whole menu takes its tint from whether the
+/// Mac is short of memory.
 public struct PopoverView: View {
     @Bindable var model: AppModel
     var showsFooter: Bool
@@ -73,6 +73,12 @@ public struct PopoverView: View {
         return min(contentHeight, windowHeight)
     }
 
+    /// "19 of 24 GB in use".
+    private func inUse(_ system: SystemStats) -> String {
+        let gb = 1_073_741_824.0
+        return "\(Int((Double(system.usedMemory) / gb).rounded())) of \(Int((Double(system.physicalMemory) / gb).rounded())) GB in use"
+    }
+
     /// What the memory card has a row for; a pause of one of those shows there.
     private var shownHolders: Set<String> {
         Set(model.snapshot.map { MemoryBreakdown($0).holders.map(\.id) } ?? [])
@@ -81,11 +87,21 @@ public struct PopoverView: View {
     @ViewBuilder private var overview: some View {
         if let snapshot = model.snapshot {
             let breakdown = MemoryBreakdown(snapshot)
-            VStack(alignment: .leading, spacing: Lun.space3) {
-                Hero(model: model, snapshot: snapshot, headroom: breakdown.headroom)
+            VStack(alignment: .leading, spacing: Lun.space4) {
+                Hero(model: model, snapshot: snapshot)
+                // While it is making room the menu is about that; what the day added up to waits for calm.
+                if !strained, !model.tally.isEmpty { TallyCard(tally: model.tally) }
+            }
+            VStack(alignment: .leading, spacing: Lun.space2) {
+                GroupLabel(text: "Agents and apps") {
+                    Text(inUse(snapshot.system))
+                        .font(Lun.callout)
+                        .foregroundStyle(Lun.muted)
+                        .monospacedDigit()
+                }
                 MemoryCard(model: model, breakdown: breakdown)
             }
-            Today(model: model, snapshot: snapshot)
+            Today(model: model)
             SpaceRow(model: model)
         } else {
             ProgressView()
@@ -113,17 +129,15 @@ public struct PopoverView: View {
 
 // MARK: - Now
 
-/// How the Mac is doing in one number: the memory nothing is using. While it lags, also how long,
-/// one sentence on why, and at most two things to do about it.
+/// One line on top: what Headroom has paused, that the Mac is short of memory, or how the day has gone.
+/// While the Mac lags, also how long, one sentence on why, and at most two things to do about it.
 struct Hero: View {
     let model: AppModel
     let snapshot: Snapshot
-    let headroom: UInt64
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: Lun.space3) {
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: Lun.space1) {
                 HStack(spacing: Lun.space15) {
                     if let since = model.slowSince {
                         Circle().fill(Lun.unsafe).frame(width: 6, height: 6)
@@ -141,28 +155,18 @@ struct Hero: View {
                 .font(Lun.calloutLabel)
                 .monospacedDigit()
                 .frame(height: 22)
-                HStack(alignment: .firstTextBaseline, spacing: Lun.space15) {
-                    Text(Format.bytes(headroom))
-                        .font(Lun.hero)
-                        .tracking(-1)
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                    Text("of headroom")
-                        .font(Lun.title3)
+                Text(title)
+                    .font(Lun.hero)
+                    .tracking(-0.5)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                if let line {
+                    Text(line)
+                        .font(Lun.body)
                         .foregroundStyle(Lun.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .animation(reduceMotion ? nil : Lun.quick, value: headroom)
-            }
-            if let hold = model.holds.first {
-                // What Headroom did about it comes before why it was needed.
-                VStack(alignment: .leading, spacing: Lun.space1) {
-                    Text(model.holds.count == 1 ? "Paused \(hold.title)" : "Paused \(model.holds.count) agents’ work")
-                        .font(Lun.title3)
-                    Text(model.holds.count == 1 ? hold.sentence : together)
-                        .font(Lun.callout)
-                        .foregroundStyle(Lun.muted)
-                }
-                .fixedSize(horizontal: false, vertical: true)
             }
             if model.slowSince != nil {
                 Text(headline)
@@ -188,6 +192,30 @@ struct Hero: View {
         .padding(.top, Lun.space2)
     }
 
+    /// What Headroom did about it comes before why it was needed.
+    private var title: String {
+        switch model.holds.count {
+        case 0: break
+        case 1: return "Paused one agent’s work"
+        default: return "Paused \(model.holds.count) agents’ work"
+        }
+        if model.slowSince != nil { return "Short of memory" }
+        let slow = model.moments.map(\.duration).reduce(0, +)
+        return slow > 0 ? "\(Format.minutes(slow)) slow today" : "Not slow today"
+    }
+
+    private var line: String? {
+        if let hold = model.holds.first { return model.holds.count == 1 ? hold.sentence : together }
+        guard model.slowSince == nil else { return nil }
+        // Holding a build in line and pausing one are both Headroom stepping in.
+        switch model.tally.buildsHeld + model.tally.pauses {
+        case 0: return nil
+        case 1: return "Headroom stepped in once."
+        case 2: return "Headroom stepped in twice."
+        case let times: return "Headroom stepped in \(times) times."
+        }
+    }
+
     private var warnings: [Finding] { snapshot.findings.filter { $0.severity >= .warning } }
 
     private var together: String {
@@ -204,6 +232,55 @@ struct Hero: View {
         return Array(all.filter { action in
             action.kind != .pause || !(action.causeID.map(model.isPaused(causeID:)) ?? false)
         }.prefix(2))
+    }
+}
+
+/// What Headroom did today, as three numbers side by side.
+struct TallyCard: View {
+    let tally: DayTally
+
+    var body: some View {
+        HStack(spacing: 0) {
+            cell("\(tally.buildsHeld)", tally.buildsHeld == 1 ? "build queued" : "builds queued", none: tally.buildsHeld == 0,
+                 help: "Builds the gate kept in line so they did not all run at once"
+                     + (tally.heldSeconds >= 60 ? ": \(Format.minutes(tally.heldSeconds)) of waiting in all" : ""))
+            rule
+            cell("\(tally.pauses)", pauses, none: tally.pauses == 0,
+                 help: "Times Headroom froze an agent’s builds and test browsers until there was room again")
+            rule
+            cell(tally.freedBytes == 0 ? "0 GB" : Format.bytes(tally.freedBytes), "disk freed", none: tally.freedBytes == 0,
+                 help: "Finished worktrees, build folders and caches removed today")
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .lunCard()
+    }
+
+    private var rule: some View {
+        Rectangle().fill(Lun.hairline).frame(width: 1).padding(.vertical, Lun.space3)
+    }
+
+    private var pauses: String {
+        let word = tally.pauses == 1 ? "pause" : "pauses"
+        return tally.pausedSeconds >= 60 ? "\(word) · \(Format.minutes(tally.pausedSeconds))" : word
+    }
+
+    private func cell(_ value: String, _ caption: String, none: Bool, help: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value)
+                .font(Lun.title2)
+                .monospacedDigit()
+                .opacity(none ? 0.4 : 1)
+            Text(caption)
+                .font(Lun.subheadline)
+                .foregroundStyle(Lun.muted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .padding(.vertical, Lun.space3)
+        .padding(.horizontal, Lun.space4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .help(help)
     }
 }
 
@@ -232,13 +309,13 @@ struct ClaudeControl: View {
 
 // MARK: - Today
 
-/// The day in one card: memory as a line with the slow stretches lit, and each of them as a row under it,
-/// newest first. A row leads to Claude's fuller answer about it.
+/// The day's slow moments, newest first, folded away until asked for. A row leads to Claude's fuller
+/// answer about it.
 struct Today: View {
     let model: AppModel
-    let snapshot: Snapshot
-    @State private var showsAll = false
+    @State private var shows = false
 
+    private static let most = 5
     private static let time: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm"
@@ -249,39 +326,31 @@ struct Today: View {
         let slow = model.slowSince != nil
         // Under a slowdown that is still going, the rows are the earlier ones.
         let moments = Array((slow ? model.moments.filter { !$0.ongoing } : model.moments).reversed())
-        let charted = DayChart.hasEnough(model.dayLine)
-        if charted || !moments.isEmpty {
+        if !moments.isEmpty {
             VStack(alignment: .leading, spacing: Lun.space2) {
-                GroupLabel(text: slow ? "Today" : summary(moments)) {
-                    if moments.count > 3 {
-                        Button(showsAll ? "Show fewer" : "Show all") { showsAll.toggle() }
-                            .buttonStyle(LunLinkStyle())
-                    }
+                GroupLabel(text: summary(moments.count, earlier: slow)) {
+                    Button(shows ? "Hide" : "Show") { shows.toggle() }
+                        .buttonStyle(LunLinkStyle())
                 }
-                VStack(spacing: 0) {
-                    if charted {
-                        DayChart(line: model.dayLine, moments: model.moments, now: snapshot.system.timestamp,
-                                 nowValue: snapshot.system.memoryUsedFraction, slowSince: model.slowSince) { model.ask(about: $0) }
-                            .padding(.vertical, Lun.space3)
-                            .padding(.horizontal, Lun.space4)
+                if shows {
+                    VStack(spacing: 0) {
+                        ForEach(Array(moments.prefix(Self.most).enumerated()), id: \.element.id) { index, moment in
+                            if index > 0 { Hairline().padding(.horizontal, Lun.space4) }
+                            MomentRow(moment: moment, time: Self.time.string(from: moment.start)) { model.ask(about: moment) }
+                        }
                     }
-                    ForEach(Array((showsAll ? moments : Array(moments.prefix(3))).enumerated()), id: \.element.id) { index, moment in
-                        if charted || index > 0 { Hairline().padding(.horizontal, Lun.space4) }
-                        MomentRow(moment: moment, time: Self.time.string(from: moment.start)) { model.ask(about: moment) }
-                    }
+                    .lunCard()
                 }
-                .lunCard()
             }
         }
     }
 
-    private func summary(_ moments: [SlowMoment]) -> String {
-        let total = Format.minutes(moments.map(\.duration).reduce(0, +))
-        switch moments.count {
-        case 0: return "No slowdowns today"
-        case 1: return "Slow once today"
-        case 2: return "Slow twice today, \(total) in all"
-        default: return "Slow \(moments.count) times today, \(total) in all"
+    private func summary(_ count: Int, earlier: Bool) -> String {
+        let when = earlier ? "earlier today" : "today"
+        switch count {
+        case 1: return "Slow once \(when)"
+        case 2: return "Slow twice \(when)"
+        default: return "Slow \(count) times \(when)"
         }
     }
 }
@@ -295,7 +364,6 @@ struct MomentRow: View {
     var body: some View {
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: Lun.space3) {
-                // The same orange as its stretch on the chart above.
                 Circle().fill(Lun.slow).frame(width: 8, height: 8)
                     .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }
                 // The time sits on the title's line only, so the reason under it gets the row's full width.

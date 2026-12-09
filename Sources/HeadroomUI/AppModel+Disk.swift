@@ -166,9 +166,9 @@ extension AppModel {
         // The sizes the scan measured, not the volume's free space, which other apps move meanwhile.
         let gone = items.filter { removed.contains($0.id) }
         let bytes = gone.reduce(0) { $0 + $1.bytes }
-        if bytes > 0, recordsHistory, let history {
+        if bytes > 0 {
             let event = HistoryEvent(at: Date(), kind: .freed, subject: AutoClean.describe(gone), bytes: bytes)
-            Task.detached(priority: .utility) { history.record(event) }
+            reloadToday { $0.record(event) }
         }
         if automatic {
             lastAutoCleanBytes = bytes

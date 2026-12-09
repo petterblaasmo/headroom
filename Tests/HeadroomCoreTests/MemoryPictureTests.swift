@@ -66,16 +66,4 @@ private let gb: UInt64 = 1_073_741_824
         #expect(breakdown.holders.map(\.title) == ["Notes"])
         #expect(breakdown.restBytes == 6 * gb)
     }
-
-    @Test func dayLineKeepsPeaksAndBreaksWhereTheMacSlept() {
-        let start = Date(timeIntervalSince1970: 1_800_000_000)
-        func row(_ minute: Int, _ memory: Double) -> MinuteRow {
-            MinuteRow(minute: start.addingTimeInterval(Double(minute) * 60), memoryUsed: memory, swapUsedGB: 0, swapMBps: 0,
-                      cpuUser: 0, cpuKernel: 0, diskFreeGB: 0, diskIOMBps: 0, pressure: 0, builds: 0, findings: [], top: [])
-        }
-        let runs = DayLine.runs([row(0, 0.6), row(3, 0.9), row(4, 0.7), row(5, 0.65), row(60, 0.5)])
-        #expect(runs.count == 2)
-        #expect(runs[0] == [DayPoint(at: start, memoryUsed: 0.9), DayPoint(at: start.addingTimeInterval(300), memoryUsed: 0.65)])
-        #expect(runs[1].map(\.memoryUsed) == [0.5])
-    }
 }

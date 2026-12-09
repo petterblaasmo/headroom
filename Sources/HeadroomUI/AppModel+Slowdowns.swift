@@ -19,7 +19,7 @@ extension AppModel {
         }
     }
 
-    /// Reads today's moments and memory line from the history.
+    /// Reads today's moments and what Headroom did from the history.
     public func refreshMoments() {
         reloadToday()
     }
@@ -33,7 +33,7 @@ extension AppModel {
             let day = history.day(since: since)
             await MainActor.run {
                 self.moments = day.moments
-                self.dayLine = day.line
+                self.tally = day.tally
             }
         }
     }

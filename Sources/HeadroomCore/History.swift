@@ -102,6 +102,43 @@ public struct HistoryEvent: Sendable, Equatable {
     }
 }
 
+/// What Headroom did in a day, summed from its events.
+public struct DayTally: Sendable, Equatable {
+    /// Builds the gate kept waiting, and for how long in all.
+    public var buildsHeld = 0
+    public var heldSeconds: TimeInterval = 0
+    /// Times it froze an agent's work to make room, and for how long in all.
+    public var pauses = 0
+    public var pausedSeconds: TimeInterval = 0
+    public var freedBytes: UInt64 = 0
+
+    public init(buildsHeld: Int = 0, heldSeconds: TimeInterval = 0, pauses: Int = 0, pausedSeconds: TimeInterval = 0,
+                freedBytes: UInt64 = 0) {
+        self.buildsHeld = buildsHeld
+        self.heldSeconds = heldSeconds
+        self.pauses = pauses
+        self.pausedSeconds = pausedSeconds
+        self.freedBytes = freedBytes
+    }
+
+    public init(_ events: [HistoryEvent]) {
+        for event in events {
+            switch event.kind {
+            case .hold:
+                buildsHeld += 1
+                heldSeconds += event.seconds
+            case .pause:
+                pauses += 1
+                pausedSeconds += event.seconds
+            case .freed:
+                freedBytes += event.bytes
+            }
+        }
+    }
+
+    public var isEmpty: Bool { buildsHeld == 0 && pauses == 0 && freedBytes == 0 }
+}
+
 /// Two weeks of minute rows in SQLite, so Claude can answer "why was it slow at two?" after the fact.
 public final class History: @unchecked Sendable {
     public static var file: URL { HeadroomSettings.directory.appendingPathComponent("history.sqlite") }
@@ -265,11 +302,11 @@ public final class History: @unchecked Sendable {
         day(since: since, now: now).moments
     }
 
-    /// The time since `since` in one read: its slow moments and its memory line.
-    public func day(since: Date, now: Date = Date()) -> (moments: [SlowMoment], line: [[DayPoint]]) {
+    /// The time since `since` in one read: its slow moments, and what Headroom did about them.
+    public func day(since: Date, now: Date = Date()) -> (moments: [SlowMoment], tally: DayTally) {
         let rows = rows(since: since)
         let reasons = reasons(since: since.addingTimeInterval(-SlowMoments.maxGap))
-        return (SlowMoments.detect(rows, reasons: reasons, now: now), DayLine.runs(rows))
+        return (SlowMoments.detect(rows, reasons: reasons, now: now), DayTally(events(since: since)))
     }
 
     public func prune(now: Date = Date()) {

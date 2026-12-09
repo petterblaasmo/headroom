@@ -98,34 +98,20 @@ public enum Demo {
         return snapshot
     }
 
-    /// Two slowdowns earlier today.
+    /// Two short slowdowns earlier today.
     public static func moments(now: Date = Date()) -> [SlowMoment] {
         [
-            SlowMoment(start: now.addingTimeInterval(-5 * 3_600), end: now.addingTimeInterval(-5 * 3_600 + 6 * 60), ongoing: false,
+            SlowMoment(start: now.addingTimeInterval(-5 * 3_600), end: now.addingTimeInterval(-5 * 3_600 + 2 * 60), ongoing: false,
                        cause: "Figma holds 7.6 GB", reason: "A 7.6 GB Figma file pushed memory into swap"),
-            SlowMoment(start: now.addingTimeInterval(-100 * 60), end: now.addingTimeInterval(-72 * 60), ongoing: false,
+            SlowMoment(start: now.addingTimeInterval(-100 * 60), end: now.addingTimeInterval(-98 * 60), ongoing: false,
                        cause: "4 builds running at once",
-                       reason: "Four Swift builds of my-app filled memory and swapped at 400 MB/s"),
+                       reason: "Four Swift builds of my-app filled memory until two of them were paused"),
         ]
     }
 
-    /// Memory through a made-up working day that peaks at the two moments, and again now if `slowNow`.
-    public static func dayLine(now: Date = Date(), slowNow: Bool = false) -> [[DayPoint]] {
-        let end = Date(timeIntervalSince1970: (now.timeIntervalSince1970 / 300).rounded(.down) * 300)
-        let moments = moments(now: now)
-        let count = 9 * 12
-        return [(0...count).map { index in
-            let at = end.addingTimeInterval(Double(index - count) * 300)
-            var value = 0.6 + sin(Double(index) / 9) * 0.05 + sin(Double(index) / 2.3) * 0.015
-            for moment in moments {
-                let middle = moment.start.addingTimeInterval(moment.duration / 2)
-                let distance = abs(at.timeIntervalSince(middle)) / max(moment.duration, 900)
-                value = max(value, 0.97 - distance * distance * 0.5)
-            }
-            if slowNow, index >= count - 1 { value = 0.96 }
-            return DayPoint(at: at, memoryUsed: min(value, 0.99))
-        }]
-    }
+    /// A made-up day in which Headroom did its work.
+    public static let tally = DayTally(buildsHeld: 14, heldSeconds: 21 * 60, pauses: 6, pausedSeconds: 9 * 60,
+                                       freedBytes: 21 * gb)
 
     /// Plausible recent history, a minute of it slow.
     public static func history(count: Int = 60, end: Date = Date()) -> [(Date, SystemStats)] {
@@ -231,7 +217,7 @@ extension AppModel {
     public func loadDemo(calm: Bool = false, paused: Bool = false) {
         recordsHistory = false
         moments = Demo.moments()
-        dayLine = Demo.dayLine(slowNow: !calm)
+        tally = Demo.tally
         if calm {
             apply(Demo.calmSnapshot())
         } else {

@@ -86,8 +86,8 @@ public final class AppModel {
     public internal(set) var slowSince: Date?
     /// Today's slow moments, oldest first.
     public internal(set) var moments: [SlowMoment] = []
-    /// Today's memory line, one run for each stretch the Mac was awake.
-    public internal(set) var dayLine: [[DayPoint]] = []
+    /// What Headroom did today: builds held, pauses, disk freed.
+    public internal(set) var tally = DayTally()
     @ObservationIgnored var recent: [Snapshot] = []
     @ObservationIgnored var notificationAction: SuggestedAction?
     @ObservationIgnored var notifiedSlowdown: Date?
