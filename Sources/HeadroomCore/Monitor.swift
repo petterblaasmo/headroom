@@ -32,10 +32,11 @@ public actor Monitor {
     private var details: [pid_t: Details] = [:]
     private let repos: RepoResolver
 
-    /// `backgroundRepoLookups` keeps sampling going while macOS asks for access to a folder a repo is in.
-    public init(thresholds: Thresholds = Thresholds(), backgroundRepoLookups: Bool = false) {
+    /// `repoLookupWait` bounds how long a sample waits to learn which repo a process works in, which can
+    /// take as long as macOS's privacy prompt for ~/Documents is up. The app passes 0 and never waits.
+    public init(thresholds: Thresholds = Thresholds(), repoLookupWait: TimeInterval = 1) {
         self.thresholds = thresholds
-        repos = RepoResolver(inBackground: backgroundRepoLookups)
+        repos = RepoResolver(maxWait: repoLookupWait)
     }
 
     public func setThresholds(_ thresholds: Thresholds) {

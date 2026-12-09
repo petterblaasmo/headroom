@@ -115,7 +115,7 @@ private func causes(_ processes: [ProcessSample] = incidentTree()) -> [Cause] {
     try "ref: refs/heads/main\n".write(to: root.appendingPathComponent("repo/.git/HEAD"), atomically: true, encoding: .utf8)
     defer { try? FileManager.default.removeItem(at: root) }
 
-    let resolver = RepoResolver(inBackground: true)
+    let resolver = RepoResolver(maxWait: 0)
     let path = root.appendingPathComponent("repo").path
     // The first call only starts the lookup.
     #expect(resolver.resolve(path) == nil)
@@ -127,4 +127,18 @@ private func causes(_ processes: [ProcessSample] = incidentTree()) -> [Cause] {
     #expect(info?.branch == "main")
     // Paths outside any repo are cached as misses too.
     #expect(RepoResolver().resolve("/") == nil)
+}
+
+@Test func boundedWaitGivesUpOnAStuckLookupAndStopsWaiting() {
+    // Stands in for a read that waits on macOS's privacy prompt.
+    let resolver = RepoResolver(maxWait: 0.2) { _ in
+        Thread.sleep(forTimeInterval: 2)
+        return nil
+    }
+    let started = Date()
+    #expect(resolver.resolve("/a") == nil)
+    // After one timeout it doesn't wait again.
+    #expect(resolver.resolve("/b") == nil)
+    #expect(resolver.resolve("/c") == nil)
+    #expect(Date().timeIntervalSince(started) < 0.6)
 }

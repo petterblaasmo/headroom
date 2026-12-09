@@ -138,7 +138,8 @@ func gate() async {
         let waited = Date().timeIntervalSince(started)
         switch verdict {
         case .admit:
-            if waited > 5 {
+            // Only when the gate itself made it wait; a slow sample is not worth telling the agent about.
+            if waited > 5, !reason.isEmpty {
                 hookOutput(["additionalContext": "Headroom held this build for \(Format.duration(waited)) because \(reason). It ran once a slot was free."])
             }
             exit(0)

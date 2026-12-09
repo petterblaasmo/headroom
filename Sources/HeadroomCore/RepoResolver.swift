@@ -5,15 +5,18 @@ import Foundation
 final class RepoResolver: @unchecked Sendable {
     private var cache: [String: RepoInfo?] = [:]
     private var pending = Set<String>()
+    private var stalled = false
     private let lock = NSLock()
-    private let inBackground: Bool
+    private let maxWait: TimeInterval
     private let queue = DispatchQueue(label: "headroom.repo-resolver", qos: .utility)
+    private let lookup: @Sendable (String) -> RepoInfo?
 
-    /// With `inBackground`, lookups never block the caller: reading a repo under ~/Documents waits for as long
-    /// as macOS shows its privacy prompt, and the menu bar app must keep sampling meanwhile. A path's first
-    /// lookup then returns nil and the answer shows up on a later sample.
-    init(inBackground: Bool = false) {
-        self.inBackground = inBackground
+    /// Reading a repo under ~/Documents blocks for as long as macOS shows its privacy prompt, so lookups run
+    /// on a queue and `resolve` waits at most `maxWait` seconds (0: never; the answer shows up on a later call).
+    /// After one wait runs out it stops waiting at all, since the queue is stuck behind the prompt.
+    init(maxWait: TimeInterval = .infinity, lookup: @escaping @Sendable (String) -> RepoInfo? = RepoResolver.lookup) {
+        self.maxWait = maxWait
+        self.lookup = lookup
     }
 
     func resolve(_ path: String) -> RepoInfo? {
@@ -22,18 +25,22 @@ final class RepoResolver: @unchecked Sendable {
             lock.unlock()
             return cached
         }
-        guard inBackground else {
-            lock.unlock()
-            let info = Self.lookup(path)
-            store(info, for: path)
-            return info
-        }
         let started = pending.insert(path).inserted
+        let mayWait = maxWait > 0 && !stalled
         lock.unlock()
-        if started {
-            queue.async { [self] in store(Self.lookup(path), for: path) }
+        guard started else { return nil }
+        let done = DispatchSemaphore(value: 0)
+        queue.async { [self] in
+            store(lookup(path), for: path)
+            done.signal()
         }
-        return nil
+        guard mayWait else { return nil }
+        let deadline: DispatchTime = maxWait.isFinite ? .now() + maxWait : .distantFuture
+        guard done.wait(timeout: deadline) == .success else {
+            lock.withLock { stalled = true }
+            return nil
+        }
+        return lock.withLock { cache[path] ?? nil }
     }
 
     private func store(_ info: RepoInfo?, for path: String) {
@@ -45,7 +52,7 @@ final class RepoResolver: @unchecked Sendable {
         }
     }
 
-    private static func lookup(_ path: String) -> RepoInfo? {
+    static func lookup(_ path: String) -> RepoInfo? {
         let fileManager = FileManager.default
         var directory = URL(fileURLWithPath: path).standardizedFileURL
         for _ in 0..<32 {
