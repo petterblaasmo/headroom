@@ -57,6 +57,14 @@ public final class AppModel {
     public internal(set) var cleaning: (done: Int, total: Int)?
     public internal(set) var cleanResult: CleanResult?
     public var confirmingClean = false
+    // History and the Ask box; the logic is in AppModel+Ask.swift.
+    @ObservationIgnored let history = History()
+    @ObservationIgnored var recordsHistory = true
+    @ObservationIgnored var minuteSnapshots: [Snapshot] = []
+    @ObservationIgnored var lastPrune = Date.distantPast
+    public internal(set) var askTurns: [AskTurn] = []
+    public internal(set) var isAsking = false
+    public var askDraft = ""
 
     private let monitor: Monitor
     private var loop: Task<Void, Never>?
@@ -134,6 +142,7 @@ public final class AppModel {
         if let diagnosis { diagnosisActions = diagnosis.validated(against: next) }
         considerAutoExplain(next)
         considerDiskScan(next)
+        recordMinute(next)
     }
 
     // MARK: Claude

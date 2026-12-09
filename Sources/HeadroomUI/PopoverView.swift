@@ -166,6 +166,8 @@ struct AICard: View {
                     .font(.caption)
                     .foregroundStyle(.red)
             }
+            AskBox(model: model)
+                .padding(.top, 2)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)

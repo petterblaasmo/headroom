@@ -148,6 +148,7 @@ extension Demo {
 extension AppModel {
     /// Loads the demo snapshot instead of measuring the real machine.
     public func loadDemo() {
+        recordsHistory = false
         for (_, stats) in Demo.history() {
             var snapshot = Demo.snapshot(at: stats.timestamp)
             snapshot.system = stats
@@ -159,5 +160,10 @@ extension AppModel {
         let report = Demo.diskReport()
         let advice = Demo.cleanupAdvice(for: report)
         setDemoDisk(report, advice: advice, selection: Set(advice.picks.map(\.id)))
+        askTurns = [AskTurn(question: "Why was it so slow around two?", answer: AskAnswer(
+            answer: "From 13:52 to 14:20 four Swift builds of my-app ran at once and pushed memory to 99%, so macOS swapped "
+                + "up to 400 MB/s and spent 60% of the CPU moving pages. It eased at 14:21 when feat/search finished. "
+                + "With the build gate at 2 slots, two of them would have waited instead.",
+            followUps: ["Has this happened before this week?", "Which branch builds the most?"]))]
     }
 }
