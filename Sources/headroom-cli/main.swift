@@ -374,12 +374,21 @@ func ask(_ question: String) async {
 }
 
 func history(hours: Double) {
-    let rows = History()?.rows(since: Date().addingTimeInterval(-hours * 3_600)) ?? []
-    guard !rows.isEmpty else {
+    let since = Date().addingTimeInterval(-hours * 3_600)
+    let history = History()
+    let rows = history?.rows(since: since) ?? []
+    guard let history, !rows.isEmpty else {
         print("No history yet. The menu bar app records one row a minute while it runs.")
         return
     }
     for line in AskPrompt.minutes(rows, .current) { print(line) }
+    let moments = history.moments(since: since)
+    let time = DateFormatter()
+    time.dateFormat = "HH:mm"
+    print(moments.isEmpty ? "\nNo slow moments." : "\nSlow moments:")
+    for moment in moments {
+        print("\(time.string(from: moment.start)) \(Format.minutes(moment.duration))\(moment.ongoing ? ", still slow" : "") · \(moment.reason ?? moment.cause)")
+    }
 }
 
 let arguments = Array(CommandLine.arguments.dropFirst())
