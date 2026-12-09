@@ -17,6 +17,8 @@ usage: headroom <command>
   disk --advise            Also ask Claude what to remove
   clean PATH|ID… [--yes]   Remove items from the last disk scan (dry run without --yes)
   clean --safe [--yes]     Remove everything the last scan marked safe
+  ask QUESTION             Ask Claude about this Mac, using the recorded history
+  history [--hours N]      Show the minute history the app has recorded (default: 1 hour)
 """
 
 func statusText(_ snapshot: Snapshot) -> String {
@@ -345,6 +347,40 @@ func clean(_ arguments: [String]) {
     if !result.failures.isEmpty { exit(1) }
 }
 
+func ask(_ question: String) async {
+    guard !question.isEmpty else {
+        FileHandle.standardError.write(Data("usage: headroom ask QUESTION\n".utf8))
+        exit(64)
+    }
+    guard let backend = DiagnosisService.backend() else {
+        FileHandle.standardError.write(Data("\(DiagnosisError.noBackend.localizedDescription)\n".utf8))
+        exit(1)
+    }
+    let monitor = Monitor()
+    _ = await monitor.sample()
+    try? await Task.sleep(for: .seconds(1))
+    let snapshot = await monitor.sample()
+    do {
+        let answer = try await DiagnosisService.ask(question: question, conversation: [], history: History(),
+                                                    snapshot: snapshot, disk: DiskReport.load(),
+                                                    effort: DiagnosisSettings().askEffort, backend: backend)
+        print(answer.answer)
+        if !answer.followUps.isEmpty { print("\nYou could ask:\n" + answer.followUps.map { "  • \($0)" }.joined(separator: "\n")) }
+    } catch {
+        FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
+        exit(1)
+    }
+}
+
+func history(hours: Double) {
+    let rows = History()?.rows(since: Date().addingTimeInterval(-hours * 3_600)) ?? []
+    guard !rows.isEmpty else {
+        print("No history yet. The menu bar app records one row a minute while it runs.")
+        return
+    }
+    for line in AskPrompt.minutes(rows, .current) { print(line) }
+}
+
 let arguments = Array(CommandLine.arguments.dropFirst())
 switch arguments.first {
 case "status":
@@ -370,6 +406,10 @@ case "disk":
     await disk(json: arguments.contains("--json"), cached: arguments.contains("--cached"), advise: arguments.contains("--advise"))
 case "clean":
     clean(Array(arguments.dropFirst()))
+case "ask":
+    await ask(arguments.dropFirst().joined(separator: " ").trimmingCharacters(in: .whitespaces))
+case "history":
+    history(hours: option("--hours", in: arguments).flatMap(Double.init) ?? 1)
 case "measure":
     // Undocumented: what deleting a folder would free, for checking the scanner against du.
     for path in arguments.dropFirst() {

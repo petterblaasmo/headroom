@@ -1,0 +1,173 @@
+import Foundation
+import SQLite3
+
+/// One minute of the machine's life, condensed from the app's 3-second samples.
+public struct MinuteRow: Codable, Sendable, Equatable {
+    public var minute: Date
+    /// Peak share of RAM in use.
+    public var memoryUsed: Double
+    public var swapUsedGB: Double
+    public var swapMBps: Double
+    public var cpuUser: Double
+    public var cpuKernel: Double
+    public var diskFreeGB: Double
+    public var diskIOMBps: Double
+    /// Worst pressure seen: 0 normal, 1 warning, 2 critical.
+    public var pressure: Int
+    public var builds: Int
+    /// Warning and critical findings at the minute's worst sample.
+    public var findings: [String]
+    /// The biggest causes at that sample, e.g. "Swift build · Lun · feat/x: 5.5 GB, 420% CPU".
+    public var top: [String]
+
+    public init(minute: Date, memoryUsed: Double, swapUsedGB: Double, swapMBps: Double, cpuUser: Double, cpuKernel: Double,
+                diskFreeGB: Double, diskIOMBps: Double, pressure: Int, builds: Int, findings: [String], top: [String]) {
+        self.minute = minute
+        self.memoryUsed = memoryUsed
+        self.swapUsedGB = swapUsedGB
+        self.swapMBps = swapMBps
+        self.cpuUser = cpuUser
+        self.cpuKernel = cpuKernel
+        self.diskFreeGB = diskFreeGB
+        self.diskIOMBps = diskIOMBps
+        self.pressure = pressure
+        self.builds = builds
+        self.findings = findings
+        self.top = top
+    }
+
+    /// Condenses one minute of snapshots: averages for rates, peaks for pressure, and the causes and findings
+    /// from the moment memory was fullest.
+    public init?(minute: Date, snapshots: [Snapshot]) {
+        guard !snapshots.isEmpty else { return nil }
+        let gb = 1_073_741_824.0
+        let mb = 1_048_576.0
+        let systems = snapshots.map(\.system)
+        func average(_ value: (SystemStats) -> Double) -> Double { systems.map(value).reduce(0, +) / Double(systems.count) }
+        let worst = snapshots.max { $0.system.memoryUsedFraction < $1.system.memoryUsedFraction } ?? snapshots[snapshots.count - 1]
+        let last = systems[systems.count - 1]
+        self.init(
+            minute: minute,
+            memoryUsed: worst.system.memoryUsedFraction,
+            swapUsedGB: Double(last.swapUsed) / gb,
+            swapMBps: average { $0.swapPerSec } / mb,
+            cpuUser: average { $0.cpuUser },
+            cpuKernel: average { $0.cpuSystem },
+            diskFreeGB: Double(last.diskFree) / gb,
+            diskIOMBps: average { $0.diskReadPerSec + $0.diskWritePerSec } / mb,
+            pressure: systems.map { $0.pressure.level }.max() ?? 0,
+            builds: snapshots.map { $0.builds.count }.max() ?? 0,
+            findings: worst.findings.filter { $0.severity >= .warning }.map(\.title),
+            top: worst.causes.prefix(3).map {
+                let detail = $0.detail.isEmpty ? "" : " · \($0.detail)"
+                return "\($0.title)\(detail): \(Format.bytes($0.footprint)), \(Format.cpu($0.cpuPercent)) CPU"
+            })
+    }
+}
+
+extension MemoryPressure {
+    var level: Int {
+        switch self {
+        case .normal: 0
+        case .warning: 1
+        case .critical: 2
+        }
+    }
+}
+
+/// Two weeks of minute rows in SQLite, so Claude can answer "why was it slow at two?" after the fact.
+public final class History: @unchecked Sendable {
+    public static var file: URL { HeadroomSettings.directory.appendingPathComponent("history.sqlite") }
+    public static let retention: TimeInterval = 14 * 86_400
+
+    private var db: OpaquePointer?
+    private let lock = NSLock()
+    private static let encoder = JSONEncoder()
+    private static let decoder = JSONDecoder()
+
+    public init?(file: URL = History.file) {
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard sqlite3_open_v2(file.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
+            sqlite3_close(db)
+            return nil
+        }
+        // The app writes while the CLI reads.
+        sqlite3_busy_timeout(db, 2_000)
+        execute("PRAGMA journal_mode=WAL")
+        execute("""
+        CREATE TABLE IF NOT EXISTS minutes (
+            minute INTEGER PRIMARY KEY,
+            memory_used REAL, swap_used_gb REAL, swap_mbps REAL, cpu_user REAL, cpu_kernel REAL,
+            disk_free_gb REAL, disk_io_mbps REAL, pressure INTEGER, builds INTEGER,
+            findings TEXT, top TEXT
+        )
+        """)
+    }
+
+    deinit { sqlite3_close(db) }
+
+    @discardableResult
+    private func execute(_ sql: String) -> Bool {
+        sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK
+    }
+
+    public func record(_ row: MinuteRow) {
+        lock.withLock {
+            var statement: OpaquePointer?
+            let sql = """
+            INSERT OR REPLACE INTO minutes (minute, memory_used, swap_used_gb, swap_mbps, cpu_user, cpu_kernel,
+                disk_free_gb, disk_io_mbps, pressure, builds, findings, top) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+            """
+            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return }
+            defer { sqlite3_finalize(statement) }
+            sqlite3_bind_int64(statement, 1, Int64(row.minute.timeIntervalSince1970))
+            for (index, value) in [row.memoryUsed, row.swapUsedGB, row.swapMBps, row.cpuUser, row.cpuKernel,
+                                   row.diskFreeGB, row.diskIOMBps].enumerated() {
+                sqlite3_bind_double(statement, Int32(index + 2), value)
+            }
+            sqlite3_bind_int(statement, 9, Int32(row.pressure))
+            sqlite3_bind_int(statement, 10, Int32(row.builds))
+            bindJSON(statement, 11, row.findings)
+            bindJSON(statement, 12, row.top)
+            sqlite3_step(statement)
+        }
+    }
+
+    private func bindJSON(_ statement: OpaquePointer?, _ index: Int32, _ value: [String]) {
+        let text = (try? Self.encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+        // SQLITE_TRANSIENT: SQLite copies the string before this returns.
+        sqlite3_bind_text(statement, index, text, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+    }
+
+    public func rows(since: Date, until: Date = .distantFuture) -> [MinuteRow] {
+        lock.withLock {
+            var statement: OpaquePointer?
+            let sql = "SELECT * FROM minutes WHERE minute >= ? AND minute < ? ORDER BY minute"
+            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return [] }
+            defer { sqlite3_finalize(statement) }
+            sqlite3_bind_int64(statement, 1, Int64(since.timeIntervalSince1970))
+            sqlite3_bind_int64(statement, 2, Int64(min(until.timeIntervalSince1970, Double(Int64.max / 2))))
+            var rows: [MinuteRow] = []
+            while sqlite3_step(statement) == SQLITE_ROW {
+                func double(_ column: Int32) -> Double { sqlite3_column_double(statement, column) }
+                func strings(_ column: Int32) -> [String] {
+                    guard let text = sqlite3_column_text(statement, column) else { return [] }
+                    return (try? Self.decoder.decode([String].self, from: Data(String(cString: text).utf8))) ?? []
+                }
+                rows.append(MinuteRow(
+                    minute: Date(timeIntervalSince1970: Double(sqlite3_column_int64(statement, 0))),
+                    memoryUsed: double(1), swapUsedGB: double(2), swapMBps: double(3), cpuUser: double(4),
+                    cpuKernel: double(5), diskFreeGB: double(6), diskIOMBps: double(7),
+                    pressure: Int(sqlite3_column_int(statement, 8)), builds: Int(sqlite3_column_int(statement, 9)),
+                    findings: strings(10), top: strings(11)))
+            }
+            return rows
+        }
+    }
+
+    public func prune(now: Date = Date()) {
+        lock.withLock {
+            _ = execute("DELETE FROM minutes WHERE minute < \(Int64(now.addingTimeInterval(-Self.retention).timeIntervalSince1970))")
+        }
+    }
+}
