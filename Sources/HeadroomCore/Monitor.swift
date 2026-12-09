@@ -1,0 +1,167 @@
+import Darwin
+import Foundation
+
+/// Takes samples and turns counter deltas into rates. One instance per consumer.
+public actor Monitor {
+    public var thresholds: Thresholds
+
+    private struct SystemCounters {
+        var time: TimeInterval
+        var swapIns: UInt64
+        var swapOuts: UInt64
+        var cpuTicks: [UInt32]
+        var diskRead: UInt64
+        var diskWritten: UInt64
+    }
+
+    private struct ProcessCounters {
+        var cpuNanos: UInt64
+        var diskWritten: UInt64
+    }
+
+    private struct Details {
+        var startTicks: UInt64
+        var name: String
+        var args: [String]?
+        var cwd: String?
+    }
+
+    private var lastSystem: SystemCounters?
+    private var lastProcesses: [pid_t: ProcessCounters] = [:]
+    private var lastProcessTime: TimeInterval = 0
+    private var details: [pid_t: Details] = [:]
+    private let repos = RepoResolver()
+
+    public init(thresholds: Thresholds = Thresholds()) {
+        self.thresholds = thresholds
+    }
+
+    public func setThresholds(_ thresholds: Thresholds) {
+        self.thresholds = thresholds
+    }
+
+    /// A full snapshot. Rates are zero on the first call; call again after a second or more.
+    public func sample(topCount: Int = 40) -> Snapshot {
+        let system = sampleSystem()
+        let processes = sampleProcesses()
+        let causes = Attribution.causes(processes: processes, repo: { [repos] in repos.resolve($0) })
+        let findings = Detectors.findings(system: system, causes: causes, processes: processes, thresholds: thresholds)
+        let top = processes.sorted { $0.footprint > $1.footprint }.prefix(topCount)
+        return Snapshot(system: system, causes: causes, findings: findings, topProcesses: Array(top))
+    }
+
+    /// Only what the build gate needs: no per-process rates, so no warm-up sample.
+    public func quickSample() -> Snapshot { sample(topCount: 0) }
+
+    private func sampleSystem() -> SystemStats {
+        let now = ProcessInfo.processInfo.systemUptime
+        let vm = Sys.vmStatistics()
+        let page = Sys.pageSize
+        let swap = Sys.swapUsage()
+        let ticks = Sys.cpuTicks() ?? [0, 0, 0, 0]
+        let disk = Sys.diskBytes()
+        let space = Sys.diskSpace()
+
+        let internalPages = UInt64(vm?.internal_page_count ?? 0)
+        let purgeable = UInt64(vm?.purgeable_count ?? 0)
+        let external = UInt64(vm?.external_page_count ?? 0)
+        let wired = UInt64(vm?.wire_count ?? 0) * page
+        let compressed = UInt64(vm?.compressor_page_count ?? 0) * page
+        let app = internalPages > purgeable ? (internalPages - purgeable) * page : 0
+
+        let counters = SystemCounters(time: now, swapIns: UInt64(vm?.swapins ?? 0), swapOuts: UInt64(vm?.swapouts ?? 0),
+                                      cpuTicks: ticks, diskRead: disk.read, diskWritten: disk.written)
+        var swapIn = 0.0, swapOut = 0.0, user = 0.0, system = 0.0, read = 0.0, write = 0.0
+        if let last = lastSystem, now - last.time > 0.2 {
+            let dt = now - last.time
+            swapIn = Double(counters.swapIns &- last.swapIns) * Double(page) / dt
+            swapOut = Double(counters.swapOuts &- last.swapOuts) * Double(page) / dt
+            let delta = zip(ticks, last.cpuTicks).map { Double($0 &- $1) }
+            let total = max(delta.reduce(0, +), 1)
+            user = (delta[0] + delta[3]) / total
+            system = delta[1] / total
+            read = Double(counters.diskRead &- last.diskRead) / dt
+            write = Double(counters.diskWritten &- last.diskWritten) / dt
+        }
+        lastSystem = counters
+
+        let boot = Sys.bootTime()
+        return SystemStats(
+            timestamp: Date(),
+            cores: Sys.cores,
+            physicalMemory: Sys.physicalMemory,
+            usedMemory: app + wired + compressed,
+            appMemory: app,
+            wiredMemory: wired,
+            compressedMemory: compressed,
+            cachedFiles: (external + purgeable) * page,
+            freeMemoryPercent: Int(Sys.memoryFreePercent()),
+            pressure: MemoryPressure(level: Sys.pressureLevel()),
+            swapUsed: swap.xsu_used,
+            swapTotal: swap.xsu_total,
+            swapInPerSec: swapIn,
+            swapOutPerSec: swapOut,
+            cpuUser: user,
+            cpuSystem: system,
+            loadAverage: Sys.loadAverage(),
+            diskReadPerSec: read,
+            diskWritePerSec: write,
+            diskWrittenSinceBoot: disk.written,
+            uptime: Date().timeIntervalSince(boot),
+            diskFree: space.free,
+            diskTotal: space.total
+        )
+    }
+
+    private func sampleProcesses() -> [ProcessSample] {
+        let now = ProcessInfo.processInfo.systemUptime
+        let dt = lastProcessTime > 0 ? now - lastProcessTime : 0
+        let nowTicks = mach_absolute_time()
+        var samples: [ProcessSample] = []
+        var counters: [pid_t: ProcessCounters] = [:]
+        let pids = Sys.allPIDs()
+        samples.reserveCapacity(pids.count)
+
+        for pid in pids {
+            guard let bsd = Sys.bsdInfo(pid) else { continue }
+            let usage = Sys.rusage(pid)
+            let cpuNanos = usage.map { UInt64(Double($0.ri_user_time + $0.ri_system_time) * Sys.nanosPerTick) } ?? 0
+            let written = usage?.ri_diskio_byteswritten ?? 0
+            var cpuPercent = 0.0
+            var writeRate = 0.0
+            if dt > 0, let last = lastProcesses[pid], cpuNanos >= last.cpuNanos {
+                cpuPercent = Double(cpuNanos - last.cpuNanos) / (dt * 1e9) * 100
+                writeRate = written >= last.diskWritten ? Double(written - last.diskWritten) / dt : 0
+            }
+            counters[pid] = ProcessCounters(cpuNanos: cpuNanos, diskWritten: written)
+
+            let startTicks = usage?.ri_proc_start_abstime ?? 0
+            // Self-updating CLIs (claude) exec a file named after their version, e.g. "2.1.339".
+            let versionNamed = bsd.name.first?.isNumber ?? false
+            var info = details[pid]
+            if info == nil || info?.startTicks != startTicks {
+                let args = versionNamed || Known.wantsDetails(bsd.name) ? Sys.arguments(pid) : nil
+                let name = versionNamed ? args?.first.map { ($0 as NSString).lastPathComponent } ?? bsd.name : bsd.name
+                let wants = Known.wantsDetails(name)
+                info = Details(startTicks: startTicks, name: name,
+                               args: wants ? args ?? Sys.arguments(pid) : nil,
+                               cwd: wants ? Sys.cwd(pid) : nil)
+                details[pid] = info
+            }
+            let age = startTicks > 0 && nowTicks > startTicks ? Double(nowTicks - startTicks) * Sys.nanosPerTick / 1e9 : 0
+
+            samples.append(ProcessSample(
+                pid: pid, ppid: bsd.ppid, uid: bsd.uid, execName: info?.name ?? bsd.name, path: Sys.path(pid),
+                responsiblePID: Sys.responsiblePID(pid), args: info?.args, cwd: info?.cwd,
+                footprint: usage?.ri_phys_footprint ?? 0, cpuPercent: cpuPercent,
+                cpuTime: Double(cpuNanos) / 1e9, age: age, diskWritePerSec: writeRate
+            ))
+        }
+
+        lastProcesses = counters
+        lastProcessTime = now
+        let alive = Set(pids)
+        details = details.filter { alive.contains($0.key) }
+        return samples
+    }
+}

@@ -1,0 +1,199 @@
+import Foundation
+
+public enum Severity: Int, Codable, Sendable, Comparable, CaseIterable {
+    case ok, info, warning, critical
+
+    public static func < (lhs: Severity, rhs: Severity) -> Bool { lhs.rawValue < rhs.rawValue }
+
+    public var label: String {
+        switch self {
+        case .ok: "OK"
+        case .info: "Info"
+        case .warning: "Warning"
+        case .critical: "Critical"
+        }
+    }
+}
+
+public enum MemoryPressure: String, Codable, Sendable {
+    case normal, warning, critical
+
+    init(level: Int32) {
+        switch level {
+        case 4...: self = .critical
+        case 2...: self = .warning
+        default: self = .normal
+        }
+    }
+}
+
+public struct SystemStats: Codable, Sendable {
+    public var timestamp: Date
+    public var cores: Int
+    public var physicalMemory: UInt64
+    /// Activity Monitor's "Memory Used": app memory + wired + compressed.
+    public var usedMemory: UInt64
+    public var appMemory: UInt64
+    public var wiredMemory: UInt64
+    public var compressedMemory: UInt64
+    public var cachedFiles: UInt64
+    public var freeMemoryPercent: Int
+    public var pressure: MemoryPressure
+    public var swapUsed: UInt64
+    public var swapTotal: UInt64
+    public var swapInPerSec: Double
+    public var swapOutPerSec: Double
+    /// Fractions of all cores, 0...1.
+    public var cpuUser: Double
+    public var cpuSystem: Double
+    public var loadAverage: Double
+    public var diskReadPerSec: Double
+    public var diskWritePerSec: Double
+    public var diskWrittenSinceBoot: UInt64
+    public var uptime: TimeInterval
+    public var diskFree: UInt64
+    public var diskTotal: UInt64
+
+    public var swapPerSec: Double { swapInPerSec + swapOutPerSec }
+    public var swapFraction: Double { swapTotal == 0 ? 0 : Double(swapUsed) / Double(swapTotal) }
+    public var diskFreeFraction: Double { diskTotal == 0 ? 1 : Double(diskFree) / Double(diskTotal) }
+    public var memoryUsedFraction: Double { Double(usedMemory) / Double(max(physicalMemory, 1)) }
+    public var writtenPerDay: Double { uptime < 600 ? 0 : Double(diskWrittenSinceBoot) / uptime * 86_400 }
+}
+
+public struct ProcessSample: Codable, Sendable, Identifiable, Hashable {
+    public var pid: Int32
+    public var ppid: Int32
+    public var uid: UInt32
+    /// Executable name as the kernel recorded it at exec (survives symlinks, e.g. `claude`).
+    public var execName: String
+    public var path: String
+    public var responsiblePID: Int32
+    public var args: [String]?
+    public var cwd: String?
+    public var footprint: UInt64
+    /// 100 = one full core.
+    public var cpuPercent: Double
+    public var cpuTime: TimeInterval
+    public var age: TimeInterval
+    public var diskWritePerSec: Double
+
+    public var id: Int32 { pid }
+
+    public init(pid: Int32, ppid: Int32, uid: UInt32 = 501, execName: String, path: String = "", responsiblePID: Int32? = nil,
+                args: [String]? = nil, cwd: String? = nil, footprint: UInt64 = 0, cpuPercent: Double = 0,
+                cpuTime: TimeInterval = 0, age: TimeInterval = 0, diskWritePerSec: Double = 0) {
+        self.pid = pid
+        self.ppid = ppid
+        self.uid = uid
+        self.execName = execName
+        self.path = path
+        self.responsiblePID = responsiblePID ?? pid
+        self.args = args
+        self.cwd = cwd
+        self.footprint = footprint
+        self.cpuPercent = cpuPercent
+        self.cpuTime = cpuTime
+        self.age = age
+        self.diskWritePerSec = diskWritePerSec
+    }
+
+    public var displayName: String {
+        let last = (path as NSString).lastPathComponent
+        if !last.isEmpty, last.hasPrefix(execName) { return last }
+        return execName.isEmpty ? last : execName
+    }
+
+    /// Share of its lifetime this process has spent on a CPU (1.0 = one core, nonstop).
+    public var lifetimeCPU: Double { age < 1 ? 0 : cpuTime / age }
+}
+
+public struct RepoInfo: Codable, Sendable, Hashable {
+    public var root: String
+    public var project: String
+    public var branch: String?
+    public var isWorktree: Bool
+
+    public init(root: String, project: String, branch: String?, isWorktree: Bool) {
+        self.root = root
+        self.project = project
+        self.branch = branch
+        self.isWorktree = isWorktree
+    }
+
+    public var shortName: String { branch ?? (root as NSString).lastPathComponent }
+}
+
+public enum CauseKind: String, Codable, Sendable {
+    case build, languageServer, agent, app, system, other
+}
+
+public struct Cause: Codable, Sendable, Identifiable, Hashable {
+    public var id: String
+    public var kind: CauseKind
+    public var title: String
+    public var detail: String
+    public var anchorPID: Int32
+    public var pids: [Int32]
+    public var repo: RepoInfo?
+    public var agentName: String?
+    public var appPath: String?
+    public var footprint: UInt64
+    public var cpuPercent: Double
+    public var diskWritePerSec: Double
+
+    public var processCount: Int { pids.count }
+    /// Kernel and other users' processes can't be paused or killed from a user app.
+    public var isControllable: Bool { kind != .system }
+}
+
+public enum ActionKind: String, Codable, Sendable, CaseIterable {
+    case pause, resume, terminate, quitApp, killProcess, revealInFinder
+}
+
+public struct SuggestedAction: Codable, Sendable, Hashable, Identifiable {
+    public var kind: ActionKind
+    public var causeID: String?
+    public var pid: Int32?
+    public var label: String
+
+    public init(kind: ActionKind, causeID: String? = nil, pid: Int32? = nil, label: String) {
+        self.kind = kind
+        self.causeID = causeID
+        self.pid = pid
+        self.label = label
+    }
+
+    public var id: String { "\(kind.rawValue)-\(causeID ?? "")-\(pid ?? 0)" }
+}
+
+public struct Finding: Codable, Sendable, Identifiable, Hashable {
+    public var id: String
+    public var severity: Severity
+    public var title: String
+    public var detail: String
+    public var causeIDs: [String]
+    public var actions: [SuggestedAction]
+
+    public init(id: String, severity: Severity, title: String, detail: String, causeIDs: [String] = [], actions: [SuggestedAction] = []) {
+        self.id = id
+        self.severity = severity
+        self.title = title
+        self.detail = detail
+        self.causeIDs = causeIDs
+        self.actions = actions
+    }
+}
+
+public struct Snapshot: Codable, Sendable {
+    public var system: SystemStats
+    public var causes: [Cause]
+    public var findings: [Finding]
+    /// The heaviest processes, kept for drill-down and for the AI prompt.
+    public var topProcesses: [ProcessSample]
+
+    public var severity: Severity { findings.map(\.severity).max() ?? .ok }
+    public var builds: [Cause] { causes.filter { $0.kind == .build } }
+
+    public func cause(_ id: String) -> Cause? { causes.first { $0.id == id } }
+}
