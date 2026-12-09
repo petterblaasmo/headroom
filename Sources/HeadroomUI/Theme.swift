@@ -2,11 +2,20 @@ import AppKit
 import HeadroomCore
 import SwiftUI
 
-/// Lun's design system, token for token from the brand book (tokens.css). The rules that shape every view:
-/// set things in ink, add no colour, one filled button in a view, one control in a row, one line of explanation.
+/// Lun's design system, from the brand book (tokens.css). The rules that shape every view: text in ink,
+/// one filled button in a view, one control in a row, one line of explanation. Colour comes from two places only:
+/// the menu's tint says how the Mac is doing, the way a Lun space tints its window, and the memory bar
+/// gives each app a colour of its own.
 enum Lun {
-    // Colour. The menu floats, so it sits on `ground`.
+    // Colour.
     static let ground = dynamic(0xFFFFFF, 0x1C1C1C)
+    /// The menu while the Mac keeps up, and while it is slow: Lun's green and orange over the frame.
+    static let tintCalm = dynamic(0xE4EFE9, 0x17261F)
+    static let tintSlow = dynamic(0xF6EAD9, 0x302517)
+    /// Cards on the tint: made of the page, lifted off it.
+    static let raised = dynamic(0xFFFFFF, 0xFFFFFF, darkAlpha: 0.14)
+    /// Fields and notices on the tint.
+    static let field = dynamic(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.62, darkAlpha: 0.08)
     static let ink = dynamic(0x171717, 0xEDEDED)
     /// Secondary text and resting symbols.
     static let muted = dynamic(0x5A5A5A, 0xA3A3A3)
@@ -18,11 +27,22 @@ enum Lun {
     static let wash = dynamic(0x171717, 0xEDEDED, lightAlpha: 0.07, darkAlpha: 0.08)
     /// Under the pointer, on any surface.
     static let hover = dynamic(0x171717, 0xEDEDED, lightAlpha: 0.04, darkAlpha: 0.05)
-    /// Something is wrong. Only as text or a dot on `ground`, and always beside a word.
+    /// Something is wrong. Only as text or a dot, and always beside a word.
     static let unsafe = dynamic(0xB5540A, 0xFABF24)
+    /// Time the Mac was slow, on the day's chart and beside each moment. Never one of the series.
+    static let slow = dynamic(0xF59E33, 0xF59E33)
+    /// The memory bar's colours, in a fixed order: blue, green, violet, crimson. Every pair stays apart for
+    /// colour-blind readers too, in both appearances; the legend names each one.
+    static let series = [dynamic(0x4A90F5, 0x5A9CF7), dynamic(0x35B57E, 0x35B57E), dynamic(0x7A3FE6, 0x8D58EE),
+                         dynamic(0xDD2A5F, 0xE23D6B)]
+    /// Memory in use that belongs to none of the named holders.
+    static let rest = dynamic(0xB4B4B4, 0x7A7A7A)
 
     // Type: San Francisco at the Mac's own sizes. Weight before size.
+    /// The one number the menu is about.
+    static let hero = Font.system(size: 34, weight: .semibold)
     static let title2 = Font.system(size: 17, weight: .semibold)
+    static let title3 = Font.system(size: 15, weight: .medium)
     static let button = Font.system(size: 13, weight: .medium)
     static let body = Font.system(size: 13)
     static let callout = Font.system(size: 12)
@@ -198,7 +218,7 @@ struct IconButtonStyle: ButtonStyle {
 
 // MARK: - Rows and groups
 
-/// A group of rows: a wash card with hairlines between the rows.
+/// A group of rows: a raised card with hairlines between the rows.
 struct RowGroup<Data: RandomAccessCollection, Row: View>: View where Data.Element: Identifiable {
     let data: Data
     @ViewBuilder let row: (Data.Element) -> Row
@@ -215,10 +235,13 @@ struct RowGroup<Data: RandomAccessCollection, Row: View>: View where Data.Elemen
 }
 
 extension View {
-    /// The wash card a group of rows sits on. No border, no shadow.
+    /// The raised card a group sits on: the page's own colour, lifted a little off the tint.
     func lunCard() -> some View {
-        background(Lun.wash)
-            .clipShape(RoundedRectangle(cornerRadius: Lun.radius, style: .continuous))
+        let shape = RoundedRectangle(cornerRadius: Lun.radius, style: .continuous)
+        return clipShape(shape)
+            .background(Lun.raised, in: shape)
+            .overlay { shape.strokeBorder(.black.opacity(0.05), lineWidth: 0.5) }
+            .shadow(color: .black.opacity(0.06), radius: 1.5, y: 1)
     }
 
     /// A row's padding in a group.
@@ -338,7 +361,7 @@ struct Notice: View {
         .padding(.leading, 10)
         .padding(.trailing, 5)
         .frame(height: Lun.rowHeight)
-        .background(Lun.wash, in: RoundedRectangle(cornerRadius: Lun.radius, style: .continuous))
+        .background(Lun.field, in: RoundedRectangle(cornerRadius: Lun.radius, style: .continuous))
     }
 }
 
@@ -365,6 +388,8 @@ struct Toast: View {
 /// Wraps pills onto as many lines as they need.
 struct Flow: Layout {
     var spacing: CGFloat = Lun.space15
+    /// Between lines; the same as `spacing` unless set.
+    var lineSpacing: CGFloat?
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         arrange(proposal.width ?? .infinity, subviews).size
@@ -384,7 +409,7 @@ struct Flow: Layout {
             let size = CGSize(width: min(ideal.width, width), height: ideal.height)
             if x > 0, x + size.width > width {
                 x = 0
-                y += rowHeight + spacing
+                y += rowHeight + (lineSpacing ?? spacing)
                 rowHeight = 0
             }
             frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))

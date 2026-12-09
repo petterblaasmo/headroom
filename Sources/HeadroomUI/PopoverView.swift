@@ -4,6 +4,8 @@ import ServiceManagement
 import SwiftUI
 
 /// The menu answers two questions: is the Mac slow right now and why, and when was it slow today.
+/// One number leads (the memory still free), the bar under it shows who holds the rest, and the whole
+/// menu takes its tint from the answer to the first question.
 public struct PopoverView: View {
     @Bindable var model: AppModel
     var showsFooter: Bool
@@ -27,7 +29,7 @@ public struct PopoverView: View {
         }
         .padding(Lun.space2)
         .frame(width: 360)
-        .background(Lun.ground)
+        .background(model.slowSince == nil ? Lun.tintCalm : Lun.tintSlow)
         .foregroundStyle(Lun.ink)
         .tint(Lun.ink)
         .overlay(alignment: .bottom) {
@@ -38,6 +40,7 @@ public struct PopoverView: View {
             }
         }
         .animation(reduceMotion ? nil : Lun.settle, value: model.toast)
+        .animation(reduceMotion ? nil : Lun.glide, value: model.slowSince == nil)
         .onExitCommand { if model.page != .overview { model.page = .overview } }
         // Opening the menu again starts from the overview, unless something is still running on another page.
         .onDisappear { if model.cleaning == nil && !model.isAsking { model.page = .overview } }
@@ -47,12 +50,12 @@ public struct PopoverView: View {
 
     @ViewBuilder private var overview: some View {
         if let snapshot = model.snapshot {
-            if let since = model.slowSince {
-                SlowNow(model: model, snapshot: snapshot, since: since)
-            } else {
-                CalmHeader(hasMoments: !model.moments.isEmpty)
+            let breakdown = MemoryBreakdown(snapshot)
+            VStack(alignment: .leading, spacing: Lun.space3) {
+                Hero(model: model, snapshot: snapshot, headroom: breakdown.headroom)
+                MemoryCard(breakdown: breakdown)
             }
-            Moments(model: model, slow: model.slowSince != nil)
+            Today(model: model, snapshot: snapshot)
             SpaceRow(model: model)
         } else {
             ProgressView()
@@ -74,49 +77,67 @@ public struct PopoverView: View {
                 AskField(model: model)
                 if showsFooter { SettingsMenu(model: model) }
             }
-            if let system = model.snapshot?.system { Numbers(system: system) }
         }
     }
 }
 
 // MARK: - Now
 
-/// While the Mac lags: how long, one sentence on why, and at most two things to do about it.
-struct SlowNow: View {
+/// How the Mac is doing in one number: the memory nothing is using. While it lags, also how long,
+/// one sentence on why, and at most two things to do about it.
+struct Hero: View {
     let model: AppModel
     let snapshot: Snapshot
-    let since: Date
+    let headroom: UInt64
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: Lun.space3) {
-            VStack(alignment: .leading, spacing: Lun.space15) {
+            VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: Lun.space15) {
-                    Circle().fill(Lun.unsafe).frame(width: 6, height: 6)
-                    Text("Slow for \(Format.minutes(snapshot.system.timestamp.timeIntervalSince(since)))")
-                        .font(Lun.calloutLabel)
-                        .foregroundStyle(Lun.unsafe)
-                        .monospacedDigit()
-                    Spacer()
-                    ClaudeControl(model: model)
-                }
-                .frame(height: 26)
-                Text(headline)
-                    .lunTitle()
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if !actions.isEmpty {
-                Flow {
-                    ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
-                        Button(action.label) { model.perform(action) }
-                            .buttonStyle(LunButtonStyle(kind: index == 0 ? .filled : .tinted))
+                    if let since = model.slowSince {
+                        Circle().fill(Lun.unsafe).frame(width: 6, height: 6)
+                        Text("Slow for \(Format.minutes(snapshot.system.timestamp.timeIntervalSince(since)))")
+                            .foregroundStyle(Lun.unsafe)
+                        Spacer()
+                        ClaudeControl(model: model)
+                    } else {
+                        Text("Keeping up").foregroundStyle(Lun.muted)
                     }
                 }
+                .font(Lun.calloutLabel)
+                .monospacedDigit()
+                .frame(height: 22)
+                HStack(alignment: .firstTextBaseline, spacing: Lun.space15) {
+                    Text(Format.bytes(headroom))
+                        .font(Lun.hero)
+                        .tracking(-1)
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                    Text("of headroom")
+                        .font(Lun.title3)
+                        .foregroundStyle(Lun.muted)
+                }
+                .animation(reduceMotion ? nil : Lun.quick, value: headroom)
             }
-            if let error = model.diagnosisError {
-                Text(error)
-                    .font(Lun.callout)
-                    .foregroundStyle(Lun.muted)
+            if model.slowSince != nil {
+                Text(headline)
+                    .font(Lun.title3)
                     .fixedSize(horizontal: false, vertical: true)
+                if !actions.isEmpty {
+                    Flow {
+                        ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
+                            Button(action.label) { model.perform(action) }
+                                .buttonStyle(LunButtonStyle(kind: index == 0 ? .filled : .tinted))
+                        }
+                    }
+                }
+                if let error = model.diagnosisError {
+                    Text(error)
+                        .font(Lun.callout)
+                        .foregroundStyle(Lun.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .padding(.horizontal, Lun.space4)
@@ -162,29 +183,11 @@ struct ClaudeControl: View {
 
 // MARK: - Today
 
-struct CalmHeader: View {
-    let hasMoments: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Lun.space1) {
-            Text("Your Mac is keeping up")
-                .lunTitle()
-            if !hasMoments {
-                Text("No slowdowns today.")
-                    .font(Lun.callout)
-                    .foregroundStyle(Lun.muted)
-            }
-        }
-        .padding(.horizontal, Lun.space4)
-        .padding(.top, Lun.space3)
-    }
-}
-
-/// Today's slow moments, newest first. Each row leads to Claude's fuller answer about it.
-struct Moments: View {
+/// The day in one card: memory as a line with the slow stretches lit, and each of them as a row under it,
+/// newest first. A row leads to Claude's fuller answer about it.
+struct Today: View {
     let model: AppModel
-    /// True under a slowdown that is still going, where these are the earlier ones.
-    let slow: Bool
+    let snapshot: Snapshot
     @State private var showsAll = false
 
     private static let time: DateFormatter = {
@@ -194,18 +197,31 @@ struct Moments: View {
     }()
 
     var body: some View {
+        let slow = model.slowSince != nil
+        // Under a slowdown that is still going, the rows are the earlier ones.
         let moments = Array((slow ? model.moments.filter { !$0.ongoing } : model.moments).reversed())
-        if !moments.isEmpty {
+        let charted = DayChart.hasEnough(model.dayLine)
+        if charted || !moments.isEmpty {
             VStack(alignment: .leading, spacing: Lun.space2) {
-                GroupLabel(text: slow ? "Earlier today" : summary(moments)) {
+                GroupLabel(text: slow ? "Today" : summary(moments)) {
                     if moments.count > 3 {
                         Button(showsAll ? "Show fewer" : "Show all") { showsAll.toggle() }
                             .buttonStyle(LunLinkStyle())
                     }
                 }
-                RowGroup(data: showsAll ? moments : Array(moments.prefix(3))) { moment in
-                    MomentRow(moment: moment, time: Self.time.string(from: moment.start)) { model.ask(about: moment) }
+                VStack(spacing: 0) {
+                    if charted {
+                        DayChart(line: model.dayLine, moments: model.moments, now: snapshot.system.timestamp,
+                                 nowValue: snapshot.system.memoryUsedFraction, slowSince: model.slowSince) { model.ask(about: $0) }
+                            .padding(.vertical, Lun.space3)
+                            .padding(.horizontal, Lun.space4)
+                    }
+                    ForEach(Array((showsAll ? moments : Array(moments.prefix(3))).enumerated()), id: \.element.id) { index, moment in
+                        if charted || index > 0 { Hairline().padding(.horizontal, Lun.space4) }
+                        MomentRow(moment: moment, time: Self.time.string(from: moment.start)) { model.ask(about: moment) }
+                    }
                 }
+                .lunCard()
             }
         }
     }
@@ -213,6 +229,7 @@ struct Moments: View {
     private func summary(_ moments: [SlowMoment]) -> String {
         let total = Format.minutes(moments.map(\.duration).reduce(0, +))
         switch moments.count {
+        case 0: return "No slowdowns today"
         case 1: return "Slow once today"
         case 2: return "Slow twice today, \(total) in all"
         default: return "Slow \(moments.count) times today, \(total) in all"
@@ -229,11 +246,25 @@ struct MomentRow: View {
     var body: some View {
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: Lun.space3) {
-                RowText(title: Format.minutes(moment.duration), line: moment.reason ?? moment.cause, lineLimit: 2)
-                Text(time)
-                    .font(Lun.subheadline)
-                    .foregroundStyle(Lun.muted)
+                // The same orange as its stretch on the chart above.
+                Circle().fill(Lun.slow).frame(width: 8, height: 8)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }
+                // The time sits on the title's line only, so the reason under it gets the row's full width.
+                VStack(alignment: .leading, spacing: Lun.space1) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(Format.minutes(moment.duration)).font(Lun.body)
+                        Spacer(minLength: Lun.space2)
+                        Text(time)
+                            .font(Lun.subheadline)
+                            .foregroundStyle(Lun.muted)
+                    }
                     .monospacedDigit()
+                    Text(moment.reason ?? moment.cause)
+                        .font(Lun.callout)
+                        .foregroundStyle(Lun.muted)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .lunRow()
             .background(hovering ? Lun.hover : .clear)
@@ -278,21 +309,6 @@ struct SpaceRow: View {
     private var line: String {
         if model.isScanning { return "Looking through your checkouts" }
         return "\(Format.bytes(model.diskReport?.bytes(.safe) ?? 0)) can go"
-    }
-}
-
-/// The raw numbers, kept to one quiet line.
-struct Numbers: View {
-    let system: SystemStats
-
-    var body: some View {
-        Text("Memory \(Format.bytes(system.usedMemory)) of \(Format.bytes(system.physicalMemory)) · Swap \(Format.bytes(system.swapUsed)) · \(Format.bytes(system.diskFree)) free")
-            .font(Lun.subheadline)
-            .foregroundStyle(Lun.muted)
-            .monospacedDigit()
-            .lineLimit(1)
-            .padding(.horizontal, 10)
-            .padding(.top, Lun.space1)
     }
 }
 

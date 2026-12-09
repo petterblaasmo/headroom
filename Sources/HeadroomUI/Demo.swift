@@ -56,7 +56,12 @@ public enum Demo {
         snapshot.system.swapOutPerSec = 0
         snapshot.system.cpuUser = 0.12
         snapshot.system.cpuSystem = 0.05
-        snapshot.causes = snapshot.causes.filter { $0.kind != .build }
+        func app(_ name: String, _ pid: Int32, _ memory: UInt64) -> Cause {
+            Cause(id: "app:/Applications/\(name).app", kind: .app, title: name, detail: "", anchorPID: pid, pids: [pid], repo: nil,
+                  agentName: nil, appPath: "/Applications/\(name).app", footprint: memory, cpuPercent: 4, diskWritePerSec: 0)
+        }
+        snapshot.causes = [app("Xcode", 500, 4 * gb + gb * 3 / 5), app("Safari", 600, 2 * gb + gb * 3 / 5)]
+            + snapshot.causes.filter { $0.kind != .build }
         snapshot.findings = Detectors.findings(system: snapshot.system, causes: snapshot.causes, processes: [])
         return snapshot
     }
@@ -70,6 +75,24 @@ public enum Demo {
                        cause: "4 builds running at once",
                        reason: "Four Swift builds of my-app filled memory and swapped at 400 MB/s"),
         ]
+    }
+
+    /// Memory through a made-up working day that peaks at the two moments, and again now if `slowNow`.
+    public static func dayLine(now: Date = Date(), slowNow: Bool = false) -> [[DayPoint]] {
+        let end = Date(timeIntervalSince1970: (now.timeIntervalSince1970 / 300).rounded(.down) * 300)
+        let moments = moments(now: now)
+        let count = 9 * 12
+        return [(0...count).map { index in
+            let at = end.addingTimeInterval(Double(index - count) * 300)
+            var value = 0.6 + sin(Double(index) / 9) * 0.05 + sin(Double(index) / 2.3) * 0.015
+            for moment in moments {
+                let middle = moment.start.addingTimeInterval(moment.duration / 2)
+                let distance = abs(at.timeIntervalSince(middle)) / max(moment.duration, 900)
+                value = max(value, 0.97 - distance * distance * 0.5)
+            }
+            if slowNow, index >= count - 1 { value = 0.96 }
+            return DayPoint(at: at, memoryUsed: min(value, 0.99))
+        }]
     }
 
     /// Plausible recent history, a minute of it slow.
@@ -176,6 +199,7 @@ extension AppModel {
     public func loadDemo(calm: Bool = false, paused: Bool = false) {
         recordsHistory = false
         moments = Demo.moments()
+        dayLine = Demo.dayLine(slowNow: !calm)
         if calm {
             apply(Demo.calmSnapshot())
         } else {

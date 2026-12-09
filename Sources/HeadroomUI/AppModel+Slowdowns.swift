@@ -19,26 +19,30 @@ extension AppModel {
         }
     }
 
-    /// Reads today's moments from the history off the main thread.
+    /// Reads today's moments and memory line from the history.
     public func refreshMoments() {
+        reloadToday()
+    }
+
+    /// Runs `work` on the history, then reads today back from it, all off the main thread.
+    func reloadToday(after work: (@Sendable (History) -> Void)? = nil) {
         guard recordsHistory, let history else { return }
         let since = Calendar.current.startOfDay(for: Date())
         Task.detached(priority: .utility) { [self] in
-            let moments = history.moments(since: since)
-            await MainActor.run { self.moments = moments }
+            work?(history)
+            let day = history.day(since: since)
+            await MainActor.run {
+                self.moments = day.moments
+                self.dayLine = day.line
+            }
         }
     }
 
     /// Keeps Claude's headline with the slowdown it explains, so the timeline can show it later.
     func remember(_ diagnosis: Diagnosis) {
-        guard slowSince != nil, recordsHistory, let history else { return }
+        guard slowSince != nil else { return }
         let reason = MomentReason(at: Date(), text: diagnosis.headline)
-        let since = Calendar.current.startOfDay(for: Date())
-        Task.detached(priority: .utility) { [self] in
-            history.recordReason(reason)
-            let moments = history.moments(since: since)
-            await MainActor.run { self.moments = moments }
-        }
+        reloadToday { $0.recordReason(reason) }
     }
 
     /// One notification per slowdown, with the first fix as its button.

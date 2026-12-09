@@ -3,7 +3,8 @@
 Menu bar app that explains why your Mac is slow, with AI, and keeps coding agents from swamping it.
 
 - **Slowdowns** are noticed as they start: when memory runs short for a minute, Claude says why in one sentence and a notification offers the fix (pause a build, quit an app).
-- **Today** lists every slow moment with its reason, so "why was it slow earlier?" is answered before you ask.
+- **Headroom** is the number at the top: the memory nothing is using. The bar under it shows which apps, builds and agents hold the rest, and the menu is tinted green while the Mac keeps up and warm while it is slow.
+- **Today** draws memory through the day with the slow stretches lit, and lists each one with its reason, so "why was it slow earlier?" is answered before you ask.
 - **Build gate** is a Claude Code hook that queues agents' heavy builds when the Mac is full (default: 2 at a time).
 - **Free up space** finds finished worktrees, idle build output, Xcode leftovers, simulators and caches, and removes what you pick.
 - **Ask** answers questions like "why was it slow at two?" from two weeks of minute-by-minute history.
