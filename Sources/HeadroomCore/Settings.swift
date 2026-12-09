@@ -7,6 +7,9 @@ public struct HeadroomSettings: Codable, Sendable, Equatable {
     public var maxConcurrentBuilds = 2
     /// How long the gate holds an agent's build before giving up and telling it why.
     public var maxWaitSeconds = 480
+    /// Folders whose git repos the disk janitor looks at. Nil means ~/Developer and the like, plus
+    /// wherever the repos behind T3 Code's worktrees live. Optional so older settings files still decode.
+    public var scanRoots: [String]?
 
     public init() {}
 

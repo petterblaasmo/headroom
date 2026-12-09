@@ -39,8 +39,8 @@ public enum DiskUsage {
     private static let directoryType: UInt32 = 2 // VDIR
 
     /// Walks `path` with `getattrlistbulk`, which returns a whole directory's sizes per system call.
-    /// Symlinks are not followed. Unreadable folders are skipped.
-    public static func measure(_ path: String) -> Size {
+    /// Symlinks are not followed. Unreadable folders are skipped, and so are the absolute paths in `skipping`.
+    public static func measure(_ path: String, skipping: Set<String> = []) -> Size {
         var size = Size()
         // Hard-linked files: links seen so far, total links, private bytes.
         var linked: [UInt64: (seen: UInt32, links: UInt32, bytes: UInt64)] = [:]
@@ -69,10 +69,10 @@ public enum DiskUsage {
                     let returned = field.loadUnaligned(as: attribute_set_t.self)
                     field += MemoryLayout<attribute_set_t>.size
 
-                    var name = ""
+                    // Only folder names are needed, so files skip building a String.
+                    var name: UnsafeRawPointer?
                     if returned.commonattr & commonName != 0 {
-                        let offset = Int(field.loadUnaligned(as: Int32.self))
-                        name = String(cString: (field + offset).assumingMemoryBound(to: CChar.self))
+                        name = UnsafeRawPointer(field + Int(field.loadUnaligned(as: Int32.self)))
                         field += MemoryLayout<attrreference_t>.size
                     }
                     var type: UInt32 = 0
@@ -102,7 +102,10 @@ public enum DiskUsage {
                     entry += length
 
                     if type == directoryType {
-                        if !name.isEmpty { pending.append(directory + "/" + name) }
+                        if let name {
+                            let child = directory + "/" + String(cString: name.assumingMemoryBound(to: CChar.self))
+                            if !skipping.contains(child) { pending.append(child) }
+                        }
                         continue
                     }
                     size.files += 1
