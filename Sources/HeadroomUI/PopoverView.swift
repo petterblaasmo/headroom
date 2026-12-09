@@ -15,7 +15,9 @@ public struct PopoverView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if let snapshot = model.snapshot {
+            if model.page == .disk {
+                JanitorView(model: model)
+            } else if let snapshot = model.snapshot {
                 StatusHeader(snapshot: snapshot)
                 AICard(model: model)
                 MetricGrid(model: model, system: snapshot.system)
@@ -28,6 +30,7 @@ public struct PopoverView: View {
                     }
                 }
                 GateRow(model: model, running: snapshot.builds.count)
+                DiskRow(model: model)
                 Section(title: "Using the most") {
                     ForEach(snapshot.causes.prefix(6)) { cause in
                         CauseRow(cause: cause, model: model, total: snapshot.system.physicalMemory)
@@ -530,16 +533,33 @@ struct FlowButtons: View {
 }
 
 /// Drawn in SwiftUI (not NSButton) so it looks the same in the menu and in rendered screenshots.
+/// A tint makes it a filled button, for the one action that deletes things.
 struct PillButtonStyle: ButtonStyle {
+    var tint: Color?
+
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.caption.weight(.medium))
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(Color.primary.opacity(configuration.isPressed ? 0.16 : 0.08), in: Capsule())
-            .contentShape(Capsule())
+        Pill(configuration: configuration, tint: tint)
+    }
+
+    private struct Pill: View {
+        let configuration: Configuration
+        let tint: Color?
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            let pressed = configuration.isPressed
+            configuration.label
+                .font(.caption.weight(.medium))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .foregroundStyle(tint == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.white))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(tint.map { $0.opacity(pressed ? 0.7 : 0.9) } ?? Color.primary.opacity(pressed ? 0.16 : 0.08),
+                            in: Capsule())
+                .contentShape(Capsule())
+                .opacity(isEnabled ? 1 : 0.45)
+        }
     }
 }
 

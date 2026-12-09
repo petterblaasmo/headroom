@@ -1,0 +1,116 @@
+import Foundation
+import HeadroomCore
+
+/// The disk janitor: scan, ask Claude, pick, confirm, clean. Nothing is removed without the confirm step.
+extension AppModel {
+    public var isScanning: Bool { scanProgress != nil }
+
+    public var selectedItems: [CleanupItem] {
+        diskReport?.items.filter { selection.contains($0.id) && $0.safety != .keep } ?? []
+    }
+
+    public var selectedBytes: UInt64 { selectedItems.reduce(0) { $0 + $1.bytes } }
+
+    public var advicePicks: [String: String] {
+        guard let cleanupAdvice, let diskReport else { return [:] }
+        return Dictionary(cleanupAdvice.validated(against: diskReport).map { ($0.id, $0.why) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    public func scanDisk() {
+        guard scanProgress == nil, cleaning == nil else { return }
+        scanProgress = ScanProgress(done: 0, total: 1, current: "")
+        cleanResult = nil
+        let settings = self.settings
+        // The model lives as long as the app, so holding it here is fine.
+        Task.detached(priority: .utility) { [self] in
+            let report = Janitor.scan(settings: settings) { progress in
+                Task { @MainActor in
+                    // Ignore updates that arrive after the scan finished.
+                    guard let current = self.scanProgress, progress.done >= current.done else { return }
+                    self.scanProgress = progress
+                }
+            }
+            report.save()
+            await finishScan(report)
+        }
+    }
+
+    func finishScan(_ report: DiskReport) {
+        diskReport = report
+        scanProgress = nil
+        selection = selection.filter { report.item($0).map { $0.safety != .keep } ?? false }
+        if let advice = cleanupAdvice, advice.validated(against: report).isEmpty { cleanupAdvice = nil }
+    }
+
+    public func adviseCleanup() async {
+        guard let diskReport, !isAdvising else { return }
+        guard let backend = DiagnosisService.backend() else {
+            adviceError = DiagnosisError.noBackend.localizedDescription
+            return
+        }
+        isAdvising = true
+        adviceError = nil
+        defer { isAdvising = false }
+        do {
+            cleanupAdvice = try await DiagnosisService.adviseCleanup(report: diskReport, effort: DiagnosisSettings().manualEffort,
+                                                                     backend: backend)
+        } catch {
+            adviceError = error.localizedDescription
+        }
+    }
+
+    public func selectAdvice() {
+        selection = Set(advicePicks.keys)
+        confirmingClean = false
+    }
+
+    public func selectAll(_ safety: CleanupSafety) {
+        selection.formUnion(diskReport?.items(safety).map(\.id) ?? [])
+        confirmingClean = false
+    }
+
+    public func toggle(_ item: CleanupItem) {
+        guard item.safety != .keep else { return }
+        if selection.contains(item.id) { selection.remove(item.id) } else { selection.insert(item.id) }
+        confirmingClean = false
+    }
+
+    /// Runs after the user confirmed in the UI.
+    public func cleanSelected() {
+        let items = selectedItems
+        guard !items.isEmpty, cleaning == nil, scanProgress == nil else { return }
+        cleaning = (0, items.count)
+        cleanResult = nil
+        Task.detached(priority: .userInitiated) { [self] in
+            let result = Janitor.clean(items) { done, total in
+                Task { @MainActor in
+                    guard self.cleaning != nil else { return }
+                    self.cleaning = (done, total)
+                }
+            }
+            await finishClean(result)
+        }
+    }
+
+    func finishClean(_ result: CleanResult) {
+        cleaning = nil
+        confirmingClean = false
+        cleanResult = result
+        let removed = Set(result.outcomes.filter(\.succeeded).map(\.id))
+        if var report = diskReport {
+            report.items.removeAll { removed.contains($0.id) }
+            report.freeBytes = UInt64(max(0, Int64(report.freeBytes) + result.freedBytes))
+            report.save()
+            diskReport = report
+        }
+        selection.subtract(removed)
+        Task { await refresh() }
+    }
+
+    /// For screenshots and previews.
+    func setDemoDisk(_ report: DiskReport, advice: CleanupAdvice?, selection: Set<String>) {
+        diskReport = report
+        cleanupAdvice = advice
+        self.selection = selection
+    }
+}

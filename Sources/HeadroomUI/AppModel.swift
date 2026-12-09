@@ -45,6 +45,19 @@ public final class AppModel {
     public private(set) var gateState = BuildGate.State()
     public private(set) var hookInstalled = false
 
+    public enum Page: Sendable { case overview, disk }
+    public var page = Page.overview
+    // Disk janitor state; the logic is in AppModel+Disk.swift.
+    public internal(set) var diskReport = DiskReport.load()
+    public internal(set) var scanProgress: ScanProgress?
+    public var selection: Set<String> = []
+    public internal(set) var cleanupAdvice: CleanupAdvice?
+    public internal(set) var isAdvising = false
+    public internal(set) var adviceError: String?
+    public internal(set) var cleaning: (done: Int, total: Int)?
+    public internal(set) var cleanResult: CleanResult?
+    public var confirmingClean = false
+
     private let monitor: Monitor
     private var loop: Task<Void, Never>?
     private let historyLength = 200

@@ -7,7 +7,9 @@ enum Entry {
     @MainActor static func main() {
         let arguments = CommandLine.arguments
         if let index = arguments.firstIndex(of: "--render"), index + 1 < arguments.count {
-            Renderer.run(output: arguments[index + 1], dark: arguments.contains("--dark"), demo: arguments.contains("--demo"))
+            let page: AppModel.Page = arguments.contains("disk") ? .disk : .overview
+            Renderer.run(output: arguments[index + 1], dark: arguments.contains("--dark"), demo: arguments.contains("--demo"),
+                         page: page)
             return
         }
         HeadroomApp.main()

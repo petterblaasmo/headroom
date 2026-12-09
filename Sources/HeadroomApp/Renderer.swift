@@ -2,12 +2,12 @@ import AppKit
 import HeadroomUI
 import SwiftUI
 
-/// Renders the popover to a PNG without opening a window: `HeadroomApp --render out.png [--dark] [--demo]`.
+/// Renders the popover to a PNG without opening a window: `HeadroomApp --render out.png [--dark] [--demo] [--page disk]`.
 /// `--demo` uses made-up data so screenshots never show real process or branch names.
 /// Used for screenshots in PRs and to check the layout.
 @MainActor
 enum Renderer {
-    static func run(output: String, dark: Bool, demo: Bool) {
+    static func run(output: String, dark: Bool, demo: Bool, page: AppModel.Page = .overview) {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -22,6 +22,7 @@ enum Renderer {
                     try? await Task.sleep(for: .milliseconds(700))
                 }
             }
+            model.page = page
             let view = PopoverView(model: model, showsFooter: true)
                 .background(Color(nsColor: .windowBackgroundColor))
                 .environment(\.colorScheme, dark ? .dark : .light)

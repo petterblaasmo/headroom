@@ -88,6 +88,63 @@ extension Demo {
     )
 }
 
+extension Demo {
+    /// A made-up disk scan for screenshots.
+    public static func diskReport(now: Date = Date()) -> DiskReport {
+        let home = "/Users/you"
+        func days(_ value: Double) -> Date { now.addingTimeInterval(-value * 86_400) }
+        func worktree(_ branch: String, _ gb: Double, _ saved: String, _ idle: Double, _ age: String) -> CleanupItem {
+            let path = "\(home)/.t3/worktrees/my-app/\(branch.replacingOccurrences(of: "/", with: "-"))"
+            return CleanupItem(id: "worktree:\(path)", kind: .worktree, title: "my-app · \(branch)",
+                               detail: "\(saved) · last used \(age)", path: path, bytes: UInt64(gb * Double(Demo.gb)),
+                               safety: .safe, reason: "\(saved). No uncommitted changes; the branch and its commits stay in the repo.",
+                               lastUsed: days(idle), steps: [])
+        }
+        func item(_ id: String, _ kind: CleanupKind, _ title: String, _ detail: String, _ gb: Double,
+                  _ safety: CleanupSafety, _ reason: String, _ idle: Double) -> CleanupItem {
+            CleanupItem(id: id, kind: kind, title: title, detail: detail, path: "\(home)/\(id)",
+                        bytes: UInt64(gb * Double(Demo.gb)), safety: safety, reason: reason, lastUsed: days(idle), steps: [])
+        }
+        let items = [
+            worktree("feat/search", 4.1, "PR #41 merged", 9, "9 days ago"),
+            worktree("fix/login-redirect", 3.8, "PR #38 merged", 21, "3 weeks ago"),
+            worktree("feat/onboarding", 2.9, "Already in the main branch", 12, "12 days ago"),
+            item("derived", .xcode, "Xcode DerivedData", "6 projects", 7.2, .safe,
+                 "Build products and indexes. Xcode rebuilds them on the next build.", 5),
+            item("offline", .buildOutput, "my-app · feat/offline-sync", ".build 2.2 GB · last used 4 days ago", 2.2, .safe,
+                 "PR #44 is still open, so the worktree stays. Build output only; the next build recreates it.", 4),
+            item("swiftpm", .cache, "SwiftPM cache", "~/Library/Caches/org.swift.swiftpm", 1.3, .safe,
+                 "Downloads that fill up again when needed.", 2),
+            item("sim", .simulator, "iPhone 17 Pro (iOS 26.1)", "Erase · last used 5 weeks ago", 6.1, .check,
+                 "Erasing removes the apps and data on this simulator. The simulator itself stays.", 35),
+            item("main", .buildOutput, "my-app · main", ".build 1.8 GB · last used yesterday", 1.8, .check,
+                 "Main checkout. Build output only; the next build recreates it.", 1.2),
+            item("playwright", .cache, "Playwright browsers", "~/Library/Caches/ms-playwright", 0.9, .check,
+                 "Browsers for automated tests, downloaded again (about 1 GB) the next time a test needs them.", 30),
+            item("export", .buildOutput, "my-app · feat/export", ".build 2.4 GB · last used just now", 2.4, .keep,
+                 "A running process is working in this folder.", 0),
+        ]
+        return DiskReport(scannedAt: now.addingTimeInterval(-120), duration: 48, freeBytes: 98 * gb, totalBytes: 926 * gb,
+                          checkouts: 64, items: items)
+    }
+
+    public static func cleanupAdvice(for report: DiskReport) -> CleanupAdvice {
+        let ids = report.items.map(\.id)
+        return CleanupAdvice(
+            headline: "About 18 GB can go now, most of it in three finished worktrees",
+            explanation: "Every agent worktree builds its own copy of my-app, and the copies stay after the PR merges. "
+                + "Three worktrees are merged and idle, and DerivedData holds old Xcode builds.",
+            picks: [
+                .init(id: ids[1], why: "merged 3 weeks ago"),
+                .init(id: ids[2], why: "already in main"),
+                .init(id: ids[0], why: "merged, idle 9 days"),
+                .init(id: ids[3], why: "Xcode rebuilds it"),
+            ],
+            cautions: ["Remove worktrees when their PR merges and this won't pile up again."],
+            generatedAt: Date().addingTimeInterval(-30), backend: "demo")
+    }
+}
+
 extension AppModel {
     /// Loads the demo snapshot instead of measuring the real machine.
     public func loadDemo() {
@@ -99,5 +156,8 @@ extension AppModel {
         apply(Demo.snapshot())
         setDiagnosis(Demo.diagnosis)
         setDemoGate()
+        let report = Demo.diskReport()
+        let advice = Demo.cleanupAdvice(for: report)
+        setDemoDisk(report, advice: advice, selection: Set(advice.picks.map(\.id)))
     }
 }
