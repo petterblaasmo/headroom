@@ -241,8 +241,8 @@ struct TallyCard: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            cell("\(tally.buildsHeld)", tally.buildsHeld == 1 ? "build queued" : "builds queued", none: tally.buildsHeld == 0,
-                 help: "Builds the gate kept in line so they did not all run at once"
+            cell("\(tally.buildsHeld)", tally.buildsHeld == 1 ? "build waited" : "builds waited", none: tally.buildsHeld == 0,
+                 help: "Builds Headroom made wait for their turn, so no more than a few ran at once"
                      + (tally.heldSeconds >= 60 ? ": \(Format.minutes(tally.heldSeconds)) of waiting in all" : ""))
             rule
             cell("\(tally.pauses)", pauses, none: tally.pauses == 0,
