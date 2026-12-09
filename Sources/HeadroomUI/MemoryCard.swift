@@ -145,7 +145,8 @@ struct MemoryCard: View {
         if paused {
             entry.act = Act(label: "Resume", filled: true, help: "Let It Carry On") { model.resume(workload) }
         } else if !workload.leftoverIDs.isEmpty {
-            entry.act = Act(label: "End", help: "End What Nothing Has Used for an Hour") { model.endLeftovers(of: [workload]) }
+            entry.lineLimit = 2
+            entry.act = Act(label: "End", help: "End the Dev Server Nothing Is Connected To") { model.endLeftovers(of: [workload]) }
         } else if model.canPause(workload) {
             let help = workload.agentIDs.isEmpty ? "Freeze It Until You Resume" : "Freeze What It Runs; the Agent Keeps Its Place"
             entry.act = Act(label: "Pause", help: help) { model.pause(workload) }
@@ -158,7 +159,7 @@ struct MemoryCard: View {
         entry.lineLimit = 2
         let idle = workloads.filter { !$0.leftoverIDs.isEmpty }
         if !idle.isEmpty {
-            entry.act = Act(label: "End", help: "End the Dev Servers Nothing Has Used for an Hour") { model.endLeftovers(of: idle) }
+            entry.act = Act(label: "End", help: "End the Dev Servers Nothing Is Connected To") { model.endLeftovers(of: idle) }
         }
     }
 

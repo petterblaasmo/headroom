@@ -177,12 +177,19 @@ public struct Cause: Codable, Sendable, Identifiable, Hashable {
     public var footprint: UInt64
     public var cpuPercent: Double
     public var diskWritePerSec: Double
+    /// For a server: the TCP ports it listens on.
+    public var ports: [Int]
+    /// For a server: the connections open to those ports right now. A page open in a browser holds one for
+    /// as long as it is open, so none means nobody is looking at what it serves.
+    public var clients: Int
 
     public init(id: String, kind: CauseKind, title: String, detail: String, anchorPID: Int32, pids: [Int32], repo: RepoInfo?, agentName: String?, appPath: String?, footprint: UInt64, cpuPercent: Double, diskWritePerSec: Double,
-                agentPID: Int32? = nil, directory: String? = nil, taskPIDs: [Int32] = []) {
+                agentPID: Int32? = nil, directory: String? = nil, taskPIDs: [Int32] = [], ports: [Int] = [], clients: Int = 0) {
         self.agentPID = agentPID
         self.directory = directory
         self.taskPIDs = taskPIDs
+        self.ports = ports
+        self.clients = clients
         self.id = id
         self.kind = kind
         self.title = title

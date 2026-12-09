@@ -43,7 +43,7 @@ extension AppModel {
         Task { await refresh() }
     }
 
-    /// Ends dev servers and test browsers that nothing has used for an hour.
+    /// Ends dev servers nothing is connected to, and the test browsers left beside them.
     public func endLeftovers(of workloads: [Workload]) {
         guard let snapshot else { return }
         let pids = workloads.flatMap(snapshot.leftovers)

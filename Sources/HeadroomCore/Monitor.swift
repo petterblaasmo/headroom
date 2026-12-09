@@ -30,7 +30,7 @@ public actor Monitor {
     private var lastProcesses: [pid_t: ProcessCounters] = [:]
     private var lastProcessTime: TimeInterval = 0
     private var details: [pid_t: Details] = [:]
-    /// When each workload was last seen using the CPU, to tell work from leftovers.
+    /// When each workload was last seen in use, to tell work from leftovers.
     private var lastBusy: [String: Date] = [:]
     private let repos: RepoResolver
 
@@ -49,7 +49,13 @@ public actor Monitor {
     public func sample(topCount: Int = 40) -> Snapshot {
         let system = sampleSystem()
         let processes = sampleProcesses()
-        let causes = Attribution.causes(processes: processes, repo: { [repos] in repos.resolve($0) })
+        var causes = Attribution.causes(processes: processes, repo: { [repos] in repos.resolve($0) })
+        for index in causes.indices where causes[index].kind == .server {
+            let sockets = causes[index].pids.map(Sys.tcpSockets)
+            let ports = sockets.reduce(into: Set<Int>()) { $0.formUnion($1.listening) }
+            causes[index].ports = ports.sorted()
+            causes[index].clients = sockets.reduce(0) { $0 + $1.connected.filter(ports.contains).count }
+        }
         let findings = Detectors.findings(system: system, causes: causes, processes: processes, thresholds: thresholds)
         let top = processes.sorted { $0.footprint > $1.footprint }.prefix(topCount)
         let hosts = Attribution.agentHostIDs(causes: causes, processes: processes)

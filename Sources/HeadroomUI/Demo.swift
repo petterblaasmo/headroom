@@ -39,7 +39,8 @@ public enum Demo {
         let website = Cause(id: "server:/Users/you/Sites/website", kind: .server, title: "Dev server", detail: "website · main",
                             anchorPID: 700, pids: [700, 701, 702],
                             repo: RepoInfo(root: "/Users/you/Sites/website", project: "website", branch: "main", isWorktree: false),
-                            agentName: nil, appPath: nil, footprint: 2 * gb + gb / 10, cpuPercent: 0.2, diskWritePerSec: 0)
+                            agentName: nil, appPath: nil, footprint: 2 * gb + gb / 10, cpuPercent: 0.2, diskWritePerSec: 0,
+                            ports: [3000])
         let mail = Cause(id: "app:/System/Applications/Mail.app", kind: .app, title: "Mail", detail: "5 processes",
                          anchorPID: 900, pids: [900, 901], repo: nil, agentName: nil, appPath: "/System/Applications/Mail.app",
                          footprint: gb + gb / 2, cpuPercent: 160, diskWritePerSec: 0)
