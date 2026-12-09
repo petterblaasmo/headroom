@@ -51,7 +51,7 @@ public enum DiagnosisPrompt {
     - reclaimableDisk, when present, is what Headroom's own disk scan found can be removed. When disk space is a \
     problem, say how much can go and where, and point to "Free up space" in Headroom's menu. Don't invent paths.
     - If nothing is wrong, say so in the headline and return no actions.
-    - Plain, calm English. No markdown. Be brief: it is read in a small menu, so leave out anything the numbers already show.
+    - Plain, exact, a little dry. British spelling, no exclamation marks, no markdown. Be brief: it is read in a small menu, so leave out anything the numbers already show.
     """
 
     struct Payload: Encodable {
