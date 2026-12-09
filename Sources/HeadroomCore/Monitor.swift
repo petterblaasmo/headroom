@@ -30,6 +30,8 @@ public actor Monitor {
     private var lastProcesses: [pid_t: ProcessCounters] = [:]
     private var lastProcessTime: TimeInterval = 0
     private var details: [pid_t: Details] = [:]
+    /// When each workload was last seen using the CPU, to tell work from leftovers.
+    private var lastBusy: [String: Date] = [:]
     private let repos: RepoResolver
 
     /// `repoLookupWait` bounds how long a sample waits to learn which repo a process works in, which can
@@ -51,7 +53,8 @@ public actor Monitor {
         let findings = Detectors.findings(system: system, causes: causes, processes: processes, thresholds: thresholds)
         let top = processes.sorted { $0.footprint > $1.footprint }.prefix(topCount)
         let hosts = Attribution.agentHostIDs(causes: causes, processes: processes)
-        return Snapshot(system: system, causes: causes, findings: findings, topProcesses: Array(top), agentHostIDs: hosts.sorted())
+        return Snapshot(system: system, causes: causes, findings: findings, topProcesses: Array(top), agentHostIDs: hosts.sorted(),
+                        workloads: Workloads.timed(Workloads.group(causes), lastBusy: &lastBusy, now: system.timestamp))
     }
 
     /// Only what the build gate needs: no per-process rates, so no warm-up sample.

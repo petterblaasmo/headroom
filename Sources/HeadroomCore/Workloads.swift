@@ -1,0 +1,142 @@
+import Foundation
+
+/// Everything one checkout or one agent session has running: the agent, its builds and test browsers, and the
+/// dev servers left in the folder. This is what a person means by "the agent working on the mail app",
+/// where the process table only says that the app hosting the agents holds 13 GB.
+public struct Workload: Codable, Sendable, Identifiable, Equatable {
+    /// CPU, in percent of one core, above which something here counts as in use.
+    public static let busyCPU = 5.0
+    /// How long servers must have sat unused before they are called leftovers.
+    public static let leftoverAfter: TimeInterval = 3_600
+
+    public var id: String
+    /// "my-app · feat/search", or the folder's name outside a repository.
+    public var title: String
+    /// "my-app".
+    public var project: String
+    public var footprint: UInt64
+    public var cpuPercent: Double
+    public var agentIDs: [String]
+    public var buildIDs: [String]
+    public var browserIDs: [String]
+    public var serverIDs: [String]
+    public var otherIDs: [String]
+    /// Seconds since anything here last used the CPU, for as long as this monitor has been watching.
+    public var quietFor: TimeInterval
+
+    public init(id: String, title: String, project: String? = nil, footprint: UInt64, cpuPercent: Double,
+                agentIDs: [String] = [], buildIDs: [String] = [], browserIDs: [String] = [], serverIDs: [String] = [],
+                otherIDs: [String] = [], quietFor: TimeInterval = 0) {
+        self.id = id
+        self.title = title
+        self.project = project ?? title
+        self.footprint = footprint
+        self.cpuPercent = cpuPercent
+        self.agentIDs = agentIDs
+        self.buildIDs = buildIDs
+        self.browserIDs = browserIDs
+        self.serverIDs = serverIDs
+        self.otherIDs = otherIDs
+        self.quietFor = quietFor
+    }
+
+    public var causeIDs: [String] { agentIDs + buildIDs + browserIDs + serverIDs + otherIDs }
+    /// Servers and browsers nothing has touched for an hour, with no build going on beside them.
+    public var leftoverIDs: [String] {
+        guard !serverIDs.isEmpty, buildIDs.isEmpty, quietFor >= Self.leftoverAfter else { return [] }
+        return serverIDs + browserIDs
+    }
+    /// Nothing but leftovers: no agent is around to miss them.
+    public var isLeftover: Bool { agentIDs.isEmpty && !leftoverIDs.isEmpty }
+
+    /// One line on what is going on: "Working · build, 4 test browsers", "Idle for 2 h · dev server".
+    public func summary(paused: Bool = false) -> String {
+        var state: String?
+        if paused {
+            state = "Paused"
+        } else if quietFor >= 300 {
+            state = "Idle for \(Format.minutes(quietFor))"
+        } else if !agentIDs.isEmpty {
+            state = "Working"
+        }
+        func count(_ ids: [String], _ one: String) -> String? {
+            ids.isEmpty ? nil : ids.count == 1 ? one : "\(ids.count) \(one)s"
+        }
+        let things = [count(buildIDs, "build"), count(browserIDs, "test browser"), count(serverIDs, "dev server")]
+            .compactMap { $0 }.joined(separator: ", ")
+        let line = [state, things.isEmpty ? nil : things].compactMap { $0 }.joined(separator: " · ")
+        return line.prefix(1).uppercased() + line.dropFirst()
+    }
+}
+
+public enum Workloads {
+    static let kinds: Set<CauseKind> = [.agent, .build, .languageServer, .browser, .server]
+
+    /// Gathers causes per checkout. What an agent started goes with the checkout the agent sits in,
+    /// wherever its build happens to run.
+    public static func group(_ causes: [Cause]) -> [Workload] {
+        var home: [Int32: String] = [:]
+        for cause in causes where cause.kind == .agent {
+            home[cause.anchorPID] = cause.repo.map { "work:\($0.root)" } ?? "work:\(cause.id)"
+        }
+        var order: [String] = []
+        var members: [String: [Cause]] = [:]
+        for cause in causes where kinds.contains(cause.kind) {
+            let key = cause.agentPID.flatMap { home[$0] } ?? cause.repo.map { "work:\($0.root)" } ?? "work:\(cause.id)"
+            if members[key] == nil { order.append(key) }
+            members[key, default: []].append(cause)
+        }
+        return order.map { key in
+            let group = members[key] ?? []
+            func ids(_ kind: CauseKind) -> [String] { group.filter { $0.kind == kind }.map(\.id) }
+            let repo = repo(key: key, group)
+            let folder = group.compactMap(\.directory).first.map { ($0 as NSString).lastPathComponent }
+            let project = repo?.project ?? folder.flatMap { $0.isEmpty ? nil : $0 } ?? group.first?.title ?? "Work"
+            let title = repo.map { $0.shortName == $0.project ? $0.project : "\($0.project) · \($0.shortName)" } ?? project
+            return Workload(id: key, title: title, project: project,
+                            footprint: group.reduce(0) { $0 + $1.footprint },
+                            cpuPercent: group.reduce(0) { $0 + $1.cpuPercent },
+                            agentIDs: ids(.agent), buildIDs: ids(.build), browserIDs: ids(.browser), serverIDs: ids(.server),
+                            otherIDs: ids(.languageServer))
+        }
+        .sorted { ($0.footprint, $0.id) > ($1.footprint, $1.id) }
+    }
+
+    /// Fills in how long each workload has been quiet, from when each was last seen busy. One that is new
+    /// starts at zero, and `lastBusy` forgets the ones that are gone.
+    public static func timed(_ workloads: [Workload], lastBusy: inout [String: Date], now: Date) -> [Workload] {
+        var seen: [String: Date] = [:]
+        let result = workloads.map { workload in
+            var workload = workload
+            let since = workload.cpuPercent >= Workload.busyCPU ? now : lastBusy[workload.id] ?? now
+            seen[workload.id] = since
+            workload.quietFor = now.timeIntervalSince(since)
+            return workload
+        }
+        lastBusy = seen
+        return result
+    }
+
+    /// The checkout the group is keyed on; failing that, the one its agent or its biggest part works in.
+    static func repo(key: String, _ group: [Cause]) -> RepoInfo? {
+        let root = String(key.dropFirst("work:".count))
+        return group.first { $0.repo?.root == root }?.repo ?? group.first { $0.kind == .agent }?.repo
+            ?? group.max { $0.footprint < $1.footprint }?.repo
+    }
+}
+
+extension Snapshot {
+    /// The processes to freeze for a pause of `workload`: its builds, its test browsers and the commands its agent
+    /// is running. Never the agent or its helpers, which would lose the session, and a dev server only when
+    /// `servers` is set, because someone may have its page open.
+    public func pausable(_ workload: Workload, servers: Bool) -> [Int32] {
+        let ids = workload.buildIDs + workload.browserIDs + (servers ? workload.serverIDs : [])
+        let tasks = workload.agentIDs.flatMap { cause($0)?.taskPIDs ?? [] }
+        return Array(Set(ids.flatMap { cause($0)?.pids ?? [] } + tasks)).sorted()
+    }
+
+    /// The processes behind a workload's leftovers.
+    public func leftovers(_ workload: Workload) -> [Int32] {
+        workload.leftoverIDs.flatMap { cause($0)?.pids ?? [] }.sorted()
+    }
+}

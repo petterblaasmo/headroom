@@ -126,7 +126,7 @@ public enum Detectors {
 
     static func pauseOrQuit(_ cause: Cause) -> [SuggestedAction] {
         switch cause.kind {
-        case .build, .languageServer, .agent:
+        case .build, .languageServer, .agent, .browser, .server:
             [SuggestedAction(kind: .pause, causeID: cause.id, label: "Pause \(cause.title)")]
         case .app:
             [SuggestedAction(kind: .quitApp, causeID: cause.id, label: "Quit \(cause.title)")]

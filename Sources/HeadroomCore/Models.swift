@@ -152,6 +152,10 @@ public struct RepoInfo: Codable, Sendable, Hashable {
 
 public enum CauseKind: String, Codable, Sendable {
     case build, languageServer, agent, app, system, other
+    /// A headless browser driven by tests or screenshots (Playwright, Puppeteer).
+    case browser
+    /// Dev servers and other scripts running in a checkout.
+    case server
 }
 
 public struct Cause: Codable, Sendable, Identifiable, Hashable {
@@ -163,12 +167,22 @@ public struct Cause: Codable, Sendable, Identifiable, Hashable {
     public var pids: [Int32]
     public var repo: RepoInfo?
     public var agentName: String?
+    /// The agent session this runs under, if any. Its builds, browsers and servers share it.
+    public var agentPID: Int32?
+    /// Where it works, when that is known.
+    public var directory: String?
+    /// For an agent: the processes of the commands it is running, as opposed to the agent and its helpers.
+    public var taskPIDs: [Int32]
     public var appPath: String?
     public var footprint: UInt64
     public var cpuPercent: Double
     public var diskWritePerSec: Double
 
-    public init(id: String, kind: CauseKind, title: String, detail: String, anchorPID: Int32, pids: [Int32], repo: RepoInfo?, agentName: String?, appPath: String?, footprint: UInt64, cpuPercent: Double, diskWritePerSec: Double) {
+    public init(id: String, kind: CauseKind, title: String, detail: String, anchorPID: Int32, pids: [Int32], repo: RepoInfo?, agentName: String?, appPath: String?, footprint: UInt64, cpuPercent: Double, diskWritePerSec: Double,
+                agentPID: Int32? = nil, directory: String? = nil, taskPIDs: [Int32] = []) {
+        self.agentPID = agentPID
+        self.directory = directory
+        self.taskPIDs = taskPIDs
         self.id = id
         self.kind = kind
         self.title = title
@@ -234,17 +248,22 @@ public struct Snapshot: Codable, Sendable {
     public var topProcesses: [ProcessSample]
     /// Apps hosting coding agents; never offered as something to quit.
     public var agentHostIDs: [String]
+    /// The causes that are work in a checkout, gathered per checkout or agent session, heaviest first.
+    public var workloads: [Workload]
 
-    public init(system: SystemStats, causes: [Cause], findings: [Finding], topProcesses: [ProcessSample], agentHostIDs: [String] = []) {
+    public init(system: SystemStats, causes: [Cause], findings: [Finding], topProcesses: [ProcessSample], agentHostIDs: [String] = [],
+                workloads: [Workload]? = nil) {
         self.system = system
         self.causes = causes
         self.findings = findings
         self.topProcesses = topProcesses
         self.agentHostIDs = agentHostIDs
+        self.workloads = workloads ?? Workloads.group(causes)
     }
 
     public var severity: Severity { findings.map(\.severity).max() ?? .ok }
     public var builds: [Cause] { causes.filter { $0.kind == .build } }
 
     public func cause(_ id: String) -> Cause? { causes.first { $0.id == id } }
+    public func workload(_ id: String) -> Workload? { workloads.first { $0.id == id } }
 }

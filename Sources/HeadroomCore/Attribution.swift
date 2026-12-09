@@ -18,6 +18,8 @@ public enum Known {
     ]
     public static let agents: Set<String> = ["claude", "codex", "gemini", "opencode", "aider", "cursor-agent", "amp"]
     public static let scriptHosts: Set<String> = ["node", "bun", "deno"]
+    static let shells: Set<String> = ["zsh", "bash", "sh", "fish", "dash"]
+    static let packageManagers: Set<String> = ["npm", "pnpm", "yarn", "bun", "npm-cli.js", "pnpm.cjs", "yarn.js"]
 
     /// Processes whose argv/cwd are worth reading (reading them for every process would be wasteful).
     public static func wantsDetails(_ name: String) -> Bool {
@@ -42,6 +44,28 @@ public enum Known {
     static func isBuildDriver(_ process: ProcessSample) -> Bool {
         buildDrivers.contains(process.execName) || isJSBuild(process)
     }
+
+    /// A headless browser that tests or screenshots drive. Playwright and Puppeteer keep theirs in their own
+    /// folders; the kernel cuts process names at 16 characters, hence the prefix.
+    static func isTestBrowser(_ process: ProcessSample) -> Bool {
+        process.execName.hasPrefix("chrome-headless") || process.path.contains("/ms-playwright/")
+            || process.path.contains("/puppeteer/") || process.path.contains("Chrome for Testing")
+    }
+
+    /// `next dev`, `vite`, `npm run dev` and what they fork. Next renames its worker to "next-server (v…)".
+    static func isDevServer(_ process: ProcessSample) -> Bool {
+        guard scriptHosts.contains(process.execName), let args = process.args, let first = args.first else { return false }
+        if first.hasPrefix("next-server") { return true }
+        // npm rewrites its title, so its whole command can arrive as one argument.
+        let words = args.prefix(5).flatMap { $0.split(separator: " ") }.map { (String($0) as NSString).lastPathComponent }
+        // The tool is the first word, or the second after `node`.
+        let head = words.prefix(2)
+        let rest = Set(words.dropFirst())
+        if head.contains(where: ["vite", "webpack-dev-server"].contains) { return !rest.contains("build") }
+        if head.contains(where: jsBuildTools.contains) { return !rest.isDisjoint(with: ["dev", "start", "preview", "serve"]) }
+        if head.contains(where: packageManagers.contains) { return !rest.isDisjoint(with: ["dev", "start", "serve"]) }
+        return false
+    }
 }
 
 public enum Attribution {
@@ -57,9 +81,13 @@ public enum Attribution {
         func chain(_ process: ProcessSample) -> [ProcessSample] {
             var result = [process]
             var current = process
-            while current.ppid > 1, result.count < 64, let parent = byPID[current.ppid], parent.pid != current.pid {
-                result.append(parent)
-                current = parent
+            while result.count < 64 {
+                // launchd starts a WebKit browser's helpers, so only the process answering for them says whose they are.
+                let next = current.ppid > 1 ? byPID[current.ppid]
+                    : Known.isTestBrowser(current) ? byPID[current.responsiblePID] : nil
+                guard let next, !result.contains(where: { $0.pid == next.pid }) else { break }
+                result.append(next)
+                current = next
             }
             return result
         }
@@ -71,6 +99,7 @@ public enum Attribution {
             var agent: ProcessSample?
             var triggeredBy: ProcessSample?
             var members: [ProcessSample] = []
+            var tasks: [Int32] = []
         }
         var groups: [String: Group] = [:]
 
@@ -81,6 +110,7 @@ public enum Attribution {
             let kind: CauseKind
             let anchor: ProcessSample
             var triggeredBy: ProcessSample?
+            var isTask = false
 
             if let driver = ancestors.last(where: Known.isBuildDriver) {
                 key = "build:\(driver.pid)"
@@ -96,10 +126,31 @@ public enum Attribution {
                 key = "lsp:\(server.pid)"
                 kind = .languageServer
                 anchor = server
+            } else if let browser = ancestors.last(where: Known.isTestBrowser) {
+                key = "browser:\(browser.pid)"
+                kind = .browser
+                anchor = browser
+            } else if let server = ancestors.last(where: Known.isDevServer) {
+                // One per checkout: `npm run dev` and the server it forks, however they were started.
+                let root = workingDirectory(of: server).flatMap(repo)?.root
+                key = "server:\(root ?? String(server.pid))"
+                kind = .server
+                anchor = server
             } else if let agent {
                 key = "agent:\(agent.pid)"
                 kind = .agent
                 anchor = agent
+                // An agent runs its commands through a shell; what it starts directly are its own helpers.
+                // The shell itself only waits, and the agent's own watchdog is a shell too, so neither counts.
+                if let index = ancestors.firstIndex(of: agent), index > 1 {
+                    isTask = Known.shells.contains(ancestors[index - 1].execName)
+                }
+            } else if let script = ancestors.last(where: { Known.scriptHosts.contains($0.execName) }),
+                      let root = workingDirectory(of: script).flatMap(repo)?.root {
+                // A script someone left running in a checkout is that checkout's, not the terminal's or the editor's.
+                key = "server:\(root)"
+                kind = .server
+                anchor = script
             } else {
                 let owner = byPID[process.responsiblePID] ?? process
                 if let bundle = appBundle(owner.path) ?? appBundle(process.path) {
@@ -115,6 +166,7 @@ public enum Attribution {
 
             var group = groups[key] ?? Group(key: key, kind: kind, anchor: anchor, agent: agent, triggeredBy: triggeredBy)
             group.members.append(process)
+            if isTask { group.tasks.append(process.pid) }
             groups[key] = group
         }
 
@@ -124,7 +176,8 @@ public enum Attribution {
             let (title, detail) = labels(group.kind, anchor: group.anchor, agent: group.agent,
                                          triggeredBy: group.triggeredBy, repo: repoInfo,
                                          appPath: group.kind == .app ? appBundle(group.anchor.path) : nil,
-                                         memberCount: group.members.count)
+                                         memberCount: group.members.count,
+                                         devServer: group.members.contains(where: Known.isDevServer))
             return Cause(
                 id: group.key,
                 kind: group.kind,
@@ -137,7 +190,10 @@ public enum Attribution {
                 appPath: group.kind == .app ? appBundle(group.anchor.path) : nil,
                 footprint: group.members.reduce(0) { $0 + $1.footprint },
                 cpuPercent: group.members.reduce(0) { $0 + $1.cpuPercent },
-                diskWritePerSec: group.members.reduce(0) { $0 + $1.diskWritePerSec }
+                diskWritePerSec: group.members.reduce(0) { $0 + $1.diskWritePerSec },
+                agentPID: group.agent?.pid,
+                directory: workDir,
+                taskPIDs: group.tasks.sorted()
             )
         }
         .sorted { ($0.footprint, $0.cpuPercent) > ($1.footprint, $1.cpuPercent) }
@@ -174,7 +230,7 @@ public enum Attribution {
     }
 
     static func labels(_ kind: CauseKind, anchor: ProcessSample, agent: ProcessSample?, triggeredBy: ProcessSample?,
-                       repo: RepoInfo?, appPath: String?, memberCount: Int) -> (String, String) {
+                       repo: RepoInfo?, appPath: String?, memberCount: Int, devServer: Bool = false) -> (String, String) {
         var context: [String] = []
         if let repo {
             context.append(repo.project)
@@ -197,6 +253,10 @@ public enum Attribution {
             return (title, context.joined(separator: " · "))
         case .languageServer:
             return (anchor.execName, context.joined(separator: " · "))
+        case .browser:
+            return ("Test browser", context.joined(separator: " · "))
+        case .server:
+            return (devServer ? "Dev server" : "Scripts", context.joined(separator: " · "))
         case .agent:
             let raw = Known.agentName(anchor) ?? anchor.execName
             let name = raw.prefix(1).uppercased() + raw.dropFirst()

@@ -1,19 +1,25 @@
 import Foundation
 
-/// One slice of the memory bar: an app, or everything of one kind (all builds, all agents).
+/// One slice of the memory bar: an app, or everything one agent or checkout has running.
 public struct MemoryHolder: Sendable, Equatable, Identifiable {
+    /// The holder for several idle dev servers counted together.
+    public static let leftoversID = "leftovers"
+
     public var id: String
     public var title: String
     public var kind: CauseKind
     public var appPath: String?
     public var bytes: UInt64
+    /// The work behind it: one workload, or several idle ones counted together. Empty for an app.
+    public var workloads: [Workload]
 
-    public init(id: String, title: String, kind: CauseKind, appPath: String? = nil, bytes: UInt64) {
+    public init(id: String, title: String, kind: CauseKind, appPath: String? = nil, bytes: UInt64, workloads: [Workload] = []) {
         self.id = id
         self.title = title
         self.kind = kind
         self.appPath = appPath
         self.bytes = bytes
+        self.workloads = workloads
     }
 }
 
@@ -29,34 +35,23 @@ public struct MemoryBreakdown: Sendable, Equatable {
     /// Physical memory nothing is using.
     public var headroom: UInt64
 
-    /// Builds, agents and language servers count as one holder each; no single one of them is the story.
+    /// An agent's session with its builds, browsers and servers is one holder, named after its checkout.
+    /// Dev servers left running in several checkouts are small one by one, so they count as one holder too.
     public init(_ snapshot: Snapshot, limit: Int = 4, minimumShare: Double = 0.04) {
         let system = snapshot.system
-        var grouped: [String: MemoryHolder] = [:]
-        var order: [String] = []
-        var counts: [String: Int] = [:]
-        for cause in snapshot.causes where cause.kind != .system {
-            let id: String
-            switch cause.kind {
-            case .build: id = "builds"
-            case .agent: id = "agents"
-            case .languageServer: id = "language-servers"
-            default: id = cause.id
-            }
-            counts[id, default: 0] += 1
-            if grouped[id] == nil {
-                order.append(id)
-                grouped[id] = MemoryHolder(id: id, title: cause.title, kind: cause.kind, appPath: cause.appPath, bytes: 0)
-            }
-            grouped[id]?.bytes += cause.footprint
+        var all: [MemoryHolder] = []
+        let idle = snapshot.workloads.filter(\.isLeftover)
+        for workload in snapshot.workloads where idle.count < 2 || !workload.isLeftover {
+            all.append(MemoryHolder(id: workload.id, title: workload.title, kind: workload.agentIDs.isEmpty ? .server : .agent,
+                                    bytes: workload.footprint, workloads: [workload]))
         }
-        for (id, count) in counts where count > 1 {
-            switch grouped[id]?.kind {
-            case .build: grouped[id]?.title = "\(count) builds"
-            case .agent: grouped[id]?.title = "\(count) agents"
-            case .languageServer: grouped[id]?.title = "Language servers"
-            default: break
-            }
+        if idle.count > 1 {
+            all.append(MemoryHolder(id: MemoryHolder.leftoversID, title: "\(idle.count) idle dev servers", kind: .server,
+                                    bytes: idle.reduce(0) { $0 + $1.footprint }, workloads: idle))
+        }
+        let working = Set(snapshot.workloads.flatMap(\.causeIDs))
+        for cause in snapshot.causes where cause.kind != .system && !working.contains(cause.id) {
+            all.append(MemoryHolder(id: cause.id, title: cause.title, kind: cause.kind, appPath: cause.appPath, bytes: cause.footprint))
         }
         let physical = Double(max(system.physicalMemory, 1))
         let used = Double(system.usedMemory)
@@ -64,7 +59,7 @@ public struct MemoryBreakdown: Sendable, Equatable {
         // Scaling them down keeps the bar inside the memory the Mac has, with the proportions intact.
         let claimed = Double(snapshot.causes.map(\.footprint).reduce(0, +))
         let scale = claimed > used && claimed > 0 ? used / claimed : 1
-        let ranked = order.compactMap { grouped[$0] }.sorted { $0.bytes > $1.bytes }
+        let ranked = all.sorted { ($0.bytes, $0.id) > ($1.bytes, $1.id) }
         let kept = Array(ranked.filter { Double($0.bytes) * scale / physical >= minimumShare }.prefix(limit))
         holders = kept
         shares = kept.map { Double($0.bytes) * scale / physical }
