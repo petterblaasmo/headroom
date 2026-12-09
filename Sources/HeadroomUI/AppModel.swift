@@ -91,6 +91,8 @@ public final class AppModel {
     /// What Claude's diagnosis acts on; it is dropped once one of these is gone.
     private var diagnosisTargets: Set<String> = []
     @ObservationIgnored let isBundled = Bundle.main.bundleIdentifier != nil
+    /// Set only by a test that hands in processes it started itself, so the freezing can be tried for real.
+    @ObservationIgnored var actsInTests = false
 
     public init() {
         autoExplain = UserDefaults.standard.object(forKey: "autoExplain") as? Bool ?? true
