@@ -102,6 +102,7 @@ public final class History: @unchecked Sendable {
             findings TEXT, top TEXT
         )
         """)
+        execute("CREATE TABLE IF NOT EXISTS reasons (at INTEGER PRIMARY KEY, text TEXT)")
     }
 
     deinit { sqlite3_close(db) }
@@ -165,9 +166,43 @@ public final class History: @unchecked Sendable {
         }
     }
 
+    public func recordReason(_ reason: MomentReason) {
+        lock.withLock {
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO reasons (at, text) VALUES (?,?)", -1, &statement, nil) == SQLITE_OK else { return }
+            defer { sqlite3_finalize(statement) }
+            sqlite3_bind_int64(statement, 1, Int64(reason.at.timeIntervalSince1970))
+            sqlite3_bind_text(statement, 2, reason.text, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+            sqlite3_step(statement)
+        }
+    }
+
+    public func reasons(since: Date) -> [MomentReason] {
+        lock.withLock {
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT at, text FROM reasons WHERE at >= ? ORDER BY at", -1, &statement, nil) == SQLITE_OK else { return [] }
+            defer { sqlite3_finalize(statement) }
+            sqlite3_bind_int64(statement, 1, Int64(since.timeIntervalSince1970))
+            var reasons: [MomentReason] = []
+            while sqlite3_step(statement) == SQLITE_ROW {
+                guard let text = sqlite3_column_text(statement, 1) else { continue }
+                reasons.append(MomentReason(at: Date(timeIntervalSince1970: Double(sqlite3_column_int64(statement, 0))),
+                                            text: String(cString: text)))
+            }
+            return reasons
+        }
+    }
+
+    /// Slow moments since `since`, with Claude's reasons where it was asked.
+    public func moments(since: Date, now: Date = Date()) -> [SlowMoment] {
+        SlowMoments.detect(rows(since: since), reasons: reasons(since: since.addingTimeInterval(-SlowMoments.maxGap)), now: now)
+    }
+
     public func prune(now: Date = Date()) {
         lock.withLock {
-            _ = execute("DELETE FROM minutes WHERE minute < \(Int64(now.addingTimeInterval(-Self.retention).timeIntervalSince1970))")
+            let cutoff = Int64(now.addingTimeInterval(-Self.retention).timeIntervalSince1970)
+            _ = execute("DELETE FROM minutes WHERE minute < \(cutoff)")
+            _ = execute("DELETE FROM reasons WHERE at < \(cutoff)")
         }
     }
 }
