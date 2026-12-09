@@ -6,12 +6,13 @@ public enum Known {
         "swift-build", "swift-test", "swift-run", "swift-package", "xcodebuild", "cargo", "bazel", "gradle",
     ]
     public static let compilers: Set<String> = [
-        "swift-frontend", "swiftc", "swift-driver", "swift-plugin-server", "clang", "clang++", "ld", "ld64",
-        "rustc", "ibtool", "actool", "esbuild",
+        "swift-frontend", "swiftc", "swift-driver", "clang", "clang++", "ld", "ld64",
+        "rustc", "ibtool", "actool",
     ]
-    public static let jsBuildMarkers = [
-        "next build", "vite build", "astro build", "nuxt build", "turbo run build", "webpack", "rollup -c", "/tsc", " tsc ",
-    ]
+    /// JS tools that compile when run as `<tool> build` (dev servers use the same binaries with `dev`).
+    static let jsBuildTools: Set<String> = ["next", "vite", "astro", "nuxt", "turbo", "remix", "svelte-kit"]
+    /// JS tools that always compile.
+    static let jsCompilers: Set<String> = ["tsc", "webpack", "webpack-cli", "rollup"]
     public static let languageServers: Set<String> = [
         "sourcekit-lsp", "tsserver", "typescript-language-server", "vtsls", "rust-analyzer", "gopls", "pyright",
     ]
@@ -24,9 +25,10 @@ public enum Known {
     }
 
     static func isJSBuild(_ process: ProcessSample) -> Bool {
-        guard scriptHosts.contains(process.execName), let args = process.args else { return false }
-        let line = " " + args.joined(separator: " ") + " "
-        return jsBuildMarkers.contains { line.contains($0) }
+        guard scriptHosts.contains(process.execName), let args = process.args, args.count > 1 else { return false }
+        let tool = (args[1] as NSString).lastPathComponent
+        if jsCompilers.contains(tool) { return !args.dropFirst(2).contains("--watch") && !args.dropFirst(2).contains("-w") }
+        return jsBuildTools.contains(tool) && args.dropFirst(2).first == "build"
     }
 
     /// `claude` runs as its own binary; node-based agents run as `node …/bin/codex`.

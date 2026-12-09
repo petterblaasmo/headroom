@@ -78,11 +78,19 @@ private func causes(_ processes: [ProcessSample] = incidentTree()) -> [Cause] {
     #expect(Known.agentName(server) == nil)
 }
 
-@Test func jsBuildsAreBuildDrivers() {
-    let next = ProcessSample(pid: 10, ppid: 1, execName: "node", args: ["node", "node_modules/.bin/next", "build"])
+@Test func jsBuildsAreBuildDriversButDevServersAreNot() {
+    let next = ProcessSample(pid: 10, ppid: 1, execName: "node", args: ["node", "/w/node_modules/.bin/next", "build"])
     #expect(Known.isBuildDriver(next))
-    let dev = ProcessSample(pid: 11, ppid: 1, execName: "node", args: ["node", "node_modules/.bin/next", "dev"])
+    let tsc = ProcessSample(pid: 11, ppid: 1, execName: "node", args: ["node", "/w/node_modules/.bin/tsc", "-b"])
+    #expect(Known.isBuildDriver(tsc))
+    let dev = ProcessSample(pid: 12, ppid: 1, execName: "node", args: ["node", "/w/node_modules/.bin/next", "dev"])
     #expect(!Known.isBuildDriver(dev))
+    // Turbopack's dev workers have "webpack-loaders" in their path.
+    let worker = ProcessSample(pid: 13, ppid: 1, execName: "node",
+                               args: ["node", "/w/.next/dev/build/chunks/pool_entry-[turbopack-node]_transforms_webpack-loaders_ts_x.js"])
+    #expect(!Known.isBuildDriver(worker))
+    let watch = ProcessSample(pid: 14, ppid: 1, execName: "node", args: ["node", "/w/node_modules/.bin/tsc", "--watch"])
+    #expect(!Known.isBuildDriver(watch))
 }
 
 @Test func repoResolverReadsT3WorktreeLayout() throws {

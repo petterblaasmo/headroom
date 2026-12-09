@@ -55,7 +55,7 @@ public enum Detectors {
             let severity: Severity = builds.count > thresholds.maxConcurrentBuilds || system.pressure != .normal ? .critical : .warning
             let who = fromAgents > 0 ? " \(fromAgents) were started by coding agents." : ""
             // Suggest pausing the youngest builds and letting the oldest finish.
-            let pausable = builds.sorted { $0.anchorPID > $1.anchorPID }.prefix(builds.count - 1)
+            let pausable = builds.sorted { $0.anchorPID > $1.anchorPID }.prefix(max(0, builds.count - 1))
             findings.append(Finding(
                 id: "build-storm", severity: severity,
                 title: "\(builds.count) builds running at once",
