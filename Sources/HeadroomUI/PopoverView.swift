@@ -10,6 +10,7 @@ public struct PopoverView: View {
     @Bindable var model: AppModel
     var showsFooter: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isSnapshotRender) private var rendering
 
     public init(model: AppModel, showsFooter: Bool = true) {
         self.model = model
@@ -30,6 +31,8 @@ public struct PopoverView: View {
         .padding(Lun.space2)
         .frame(width: 360)
         .background(model.slowSince == nil ? Lun.tintCalm : Lun.tintSlow)
+        // Show fewer, a shorter page, an answer cleared: the menu gets shorter and must stay under the menu bar.
+        .background { if !rendering { TopAnchored() } }
         .foregroundStyle(Lun.ink)
         .tint(Lun.ink)
         .overlay(alignment: .bottom) {
