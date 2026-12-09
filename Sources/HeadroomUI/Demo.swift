@@ -98,5 +98,6 @@ extension AppModel {
         }
         apply(Demo.snapshot())
         setDiagnosis(Demo.diagnosis)
+        setDemoGate()
     }
 }

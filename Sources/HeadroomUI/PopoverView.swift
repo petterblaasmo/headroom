@@ -27,6 +27,7 @@ public struct PopoverView: View {
                         }
                     }
                 }
+                GateRow(model: model, running: snapshot.builds.count)
                 Section(title: "Using the most") {
                     ForEach(snapshot.causes.prefix(6)) { cause in
                         CauseRow(cause: cause, model: model, total: snapshot.system.physicalMemory)
@@ -416,6 +417,17 @@ struct Footer: View {
             } else {
                 Menu {
                     Toggle("Explain Automatically When Critical", isOn: $model.autoExplain)
+                    Divider()
+                    Toggle("Build Gate", isOn: $model.settings.gateEnabled)
+                    Picker("Builds at Once", selection: $model.settings.maxConcurrentBuilds) {
+                        ForEach(1...4, id: \.self) { Text("\($0)").tag($0) }
+                    }
+                    if model.hookInstalled {
+                        Button("Remove Gate from Claude Code") { model.uninstallHook() }
+                    } else {
+                        Button("Add Gate to Claude Code") { model.installHook() }
+                    }
+                    Divider()
                     Toggle("Open at Login", isOn: $launchAtLogin)
                 } label: {
                     Image(systemName: "gearshape")
@@ -439,6 +451,62 @@ struct Footer: View {
             Button("Quit") { NSApp.terminate(nil) }
                 .buttonStyle(LinkButtonStyle())
         }
+    }
+}
+
+struct GateRow: View {
+    let model: AppModel
+    let running: Int
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "gauge.with.needle")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.indigo)
+                .frame(width: 24, height: 24)
+                .background(.indigo.opacity(0.15), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Build gate")
+                    .font(.callout.weight(.medium))
+                Text(caption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            if !model.hookInstalled && model.settings.gateEnabled {
+                Button("Add to Claude Code") { model.installHook() }
+                    .buttonStyle(PillButtonStyle())
+            } else if model.settings.gateEnabled {
+                SlotDots(used: running + model.gateState.reservations.count, total: model.settings.maxConcurrentBuilds)
+            }
+        }
+    }
+
+    private var caption: String {
+        guard model.settings.gateEnabled else { return "Off: agents can start any number of builds" }
+        guard model.hookInstalled else { return "Not connected to Claude Code yet" }
+        let waiting = model.gateState.waiting.count
+        let used = running + model.gateState.reservations.count
+        var text = "\(min(used, model.settings.maxConcurrentBuilds)) of \(model.settings.maxConcurrentBuilds) build slots in use"
+        if waiting > 0 { text += " · \(waiting) waiting" }
+        return text
+    }
+}
+
+struct SlotDots: View {
+    let used: Int
+    let total: Int
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<total, id: \.self) { index in
+                Circle()
+                    .fill(index < used ? Color.indigo : Color.primary.opacity(0.15))
+                    .frame(width: 8, height: 8)
+            }
+        }
+        .accessibilityLabel("\(used) of \(total) build slots in use")
     }
 }
 

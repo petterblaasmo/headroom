@@ -4,6 +4,10 @@ import HeadroomCore
 import Observation
 import UserNotifications
 
+extension String {
+    var abbreviatingWithTildeInPath: String { (self as NSString).abbreviatingWithTildeInPath }
+}
+
 public struct HistoryPoint: Identifiable, Sendable {
     public var date: Date
     public var value: Double
@@ -31,7 +35,17 @@ public final class AppModel {
         didSet { UserDefaults.standard.set(autoExplain, forKey: "autoExplain") }
     }
 
-    private let monitor = Monitor()
+    public var settings: HeadroomSettings {
+        didSet {
+            try? settings.save()
+            let thresholds = settings.thresholds
+            Task { await monitor.setThresholds(thresholds) }
+        }
+    }
+    public private(set) var gateState = BuildGate.State()
+    public private(set) var hookInstalled = false
+
+    private let monitor: Monitor
     private var loop: Task<Void, Never>?
     private let historyLength = 200
     private var systemHistory: [SystemStats] = []
@@ -41,6 +55,35 @@ public final class AppModel {
 
     public init() {
         autoExplain = UserDefaults.standard.object(forKey: "autoExplain") as? Bool ?? true
+        let settings = HeadroomSettings.load()
+        self.settings = settings
+        monitor = Monitor(thresholds: settings.thresholds)
+        refreshHookStatus()
+    }
+
+    public func refreshHookStatus() {
+        let text = (try? String(contentsOf: HookInstaller.settingsFile(), encoding: .utf8)) ?? "{}"
+        hookInstalled = (try? OrderedJSON.parse(text)).map(HookInstaller.isInstalled(in:)) ?? false
+    }
+
+    /// Adds the PreToolUse hook to Claude Code's settings so agents' builds go through the gate.
+    public func installHook() {
+        let cli = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/headroom").path
+        let link = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/headroom").path
+        let path = FileManager.default.isExecutableFile(atPath: link) ? link : cli
+        do {
+            let file = try HookInstaller.install(cli: path, timeout: settings.maxWaitSeconds + 60)
+            notice = "Build gate added to \(file.path.abbreviatingWithTildeInPath). New agent sessions use it."
+        } catch {
+            notice = "Could not update Claude Code settings: \(error.localizedDescription)"
+        }
+        refreshHookStatus()
+    }
+
+    public func uninstallHook() {
+        _ = try? HookInstaller.uninstall()
+        refreshHookStatus()
+        notice = "Build gate removed from Claude Code settings."
     }
 
     public func start(interval: Duration = .seconds(3)) {
@@ -70,6 +113,7 @@ public final class AppModel {
         append(&swapHistory, s.swapPerSec, at: s.timestamp)
         append(&cpuHistory, s.cpuUser + s.cpuSystem, at: s.timestamp)
         append(&diskHistory, s.diskReadPerSec + s.diskWritePerSec, at: s.timestamp)
+        if settings.gateEnabled { gateState = BuildGate.readState() }
         systemHistory.append(s)
         if systemHistory.count > historyLength { systemHistory.removeFirst(systemHistory.count - historyLength) }
         // Forget pauses for processes that are gone.
@@ -126,6 +170,15 @@ public final class AppModel {
             guard (try? await center.requestAuthorization(options: [.alert])) == true else { return }
             try? await center.add(UNNotificationRequest(identifier: "diagnosis", content: content, trigger: nil))
         }
+    }
+
+    /// For screenshots and previews.
+    func setDemoGate() {
+        hookInstalled = true
+        gateState = BuildGate.State(waiting: [
+            BuildGate.Ticket(pid: 1, cwd: "/w/feat/export", command: "swift build"),
+            BuildGate.Ticket(pid: 2, cwd: "/w/fix/tabs", command: "swift test"),
+        ])
     }
 
     /// For screenshots and previews.
