@@ -4,8 +4,8 @@ import ServiceManagement
 import SwiftUI
 
 /// The menu answers two questions: is the Mac slow right now and why, and when was it slow today.
-/// One number leads (the memory still free), the bar under it shows who holds the rest, and the whole
-/// menu takes its tint from the answer to the first question.
+/// One number leads (the memory still free), the bar under it shows which agents and apps hold the rest,
+/// and the whole menu takes its tint from the answer to the first question.
 public struct PopoverView: View {
     @Bindable var model: AppModel
     var showsFooter: Bool
@@ -65,12 +65,17 @@ public struct PopoverView: View {
         return min(contentHeight, windowHeight)
     }
 
+    /// What the memory card has a row for; a pause of one of those shows there.
+    private var shownHolders: Set<String> {
+        Set(model.snapshot.map { MemoryBreakdown($0).holders.map(\.id) } ?? [])
+    }
+
     @ViewBuilder private var overview: some View {
         if let snapshot = model.snapshot {
             let breakdown = MemoryBreakdown(snapshot)
             VStack(alignment: .leading, spacing: Lun.space3) {
                 Hero(model: model, snapshot: snapshot, headroom: breakdown.headroom)
-                MemoryCard(breakdown: breakdown)
+                MemoryCard(model: model, breakdown: breakdown)
             }
             Today(model: model, snapshot: snapshot)
             SpaceRow(model: model)
@@ -87,7 +92,7 @@ public struct PopoverView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 10)
             }
-            if let paused = model.pausedSummary {
+            if let paused = model.pausedSummary(besides: shownHolders) {
                 Notice(text: paused, answer: "Resume") { model.resumePaused() }
             }
             HStack(spacing: Lun.space1) {
@@ -170,7 +175,7 @@ struct Hero: View {
     private var actions: [SuggestedAction] {
         let all = model.diagnosis != nil ? model.diagnosisActions : warnings.flatMap(\.actions)
         return Array(all.filter { action in
-            action.kind != .pause || !(action.causeID.map { model.paused[$0] != nil } ?? false)
+            action.kind != .pause || !(action.causeID.map(model.isPaused(causeID:)) ?? false)
         }.prefix(2))
     }
 }

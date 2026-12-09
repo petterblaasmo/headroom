@@ -11,8 +11,8 @@ extension String {
 @Observable
 public final class AppModel {
     public private(set) var snapshot: Snapshot?
-    /// Causes this app froze with SIGSTOP. Resumed on quit so nothing is left frozen by accident.
-    public private(set) var paused: [String: [Int32]] = [:]
+    /// Causes and workloads this app froze with SIGSTOP. Resumed on quit so nothing is left frozen by accident.
+    public internal(set) var paused: [String: [Int32]] = [:]
     /// Something that went wrong with an action; stays until the next one.
     public var notice: String?
     /// Two or three words confirming what just happened; leaves by itself.
@@ -242,11 +242,13 @@ public final class AppModel {
         }
     }
 
-    /// What the paused notice says: the one thing by name, or how many.
-    public var pausedSummary: String? {
-        guard !paused.isEmpty else { return nil }
-        if paused.count == 1, let id = paused.keys.first, let title = snapshot?.cause(id)?.title { return "\(title) paused" }
-        return "\(paused.count) things paused"
+    /// What the paused notice says: the one thing by name, or how many. Pauses the menu already shows
+    /// as rows with their own Resume are left out.
+    public func pausedSummary(besides shown: Set<String> = []) -> String? {
+        let ids = paused.keys.filter { !shown.contains($0) }
+        guard !ids.isEmpty else { return nil }
+        if ids.count == 1, let title = snapshot?.cause(ids[0])?.title ?? snapshot?.workload(ids[0])?.title { return "\(title) paused" }
+        return "\(ids.count) things paused"
     }
 
     public func resumePaused() {

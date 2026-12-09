@@ -2,28 +2,42 @@ import AppKit
 import HeadroomCore
 import SwiftUI
 
-/// Who holds the memory: one bar as wide as the Mac's RAM, and the names under it.
+/// Who holds the memory: one bar as wide as the Mac's RAM, and a row for each holder under it. An agent's
+/// row counts everything it has running and carries the one thing to do about it.
 struct MemoryCard: View {
+    let model: AppModel
     let breakdown: MemoryBreakdown
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct Entry: Identifiable {
         let id: String
         let title: String
+        var line: String?
         let bytes: UInt64
         let share: Double
         let color: Color
+        var paused = false
+        var act: Act?
+    }
+
+    private struct Act {
+        let label: String
+        var filled = false
+        let help: String
+        let perform: () -> Void
     }
 
     var body: some View {
         let entries = entries
-        VStack(alignment: .leading, spacing: 10) {
+        let acts = entries.contains { $0.act != nil }
+        VStack(alignment: .leading, spacing: Lun.space3) {
             GeometryReader { proxy in
                 // A 2 point gap of the card's own colour keeps neighbours apart without an outline.
                 HStack(spacing: 2) {
                     ForEach(entries) { entry in
                         Rectangle()
                             .fill(entry.color)
+                            .opacity(entry.paused ? 0.45 : 1)
                             .frame(width: max(2, proxy.size.width * entry.share - 2))
                             .help("\(entry.title) · \(Format.bytes(entry.bytes))")
                     }
@@ -33,17 +47,38 @@ struct MemoryCard: View {
             .frame(height: 14)
             .background(Lun.wash)
             .clipShape(Capsule())
-            Flow(spacing: 14, lineSpacing: Lun.space15) {
+            VStack(spacing: 10) {
                 ForEach(entries) { entry in
-                    HStack(spacing: Lun.space15) {
-                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                            .fill(entry.color)
-                            .frame(width: 8, height: 8)
-                        Text(entry.title).foregroundStyle(Lun.ink)
-                        Text(Format.bytes(entry.bytes)).foregroundStyle(Lun.muted).monospacedDigit()
+                    HStack(spacing: Lun.space2) {
+                        HStack(alignment: .firstTextBaseline, spacing: Lun.space2) {
+                            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                                .fill(entry.color)
+                                .opacity(entry.paused ? 0.45 : 1)
+                                .frame(width: 8, height: 8)
+                                .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }
+                            RowText(title: entry.title, line: entry.line)
+                        }
+                        // The sizes and the buttons are columns of their own, so both line up down the card.
+                        Text(Format.bytes(entry.bytes))
+                            .font(Lun.callout)
+                            .foregroundStyle(Lun.muted)
+                            .monospacedDigit()
+                            .fixedSize()
+                            .frame(width: 50, alignment: .trailing)
+                        if acts {
+                            // A row with nothing to do keeps the column, or its size would slide to the edge.
+                            ZStack(alignment: .trailing) {
+                                Color.clear.frame(height: 0)
+                                if let act = entry.act {
+                                    Button(act.label, action: act.perform)
+                                        .buttonStyle(LunButtonStyle(kind: act.filled ? .filled : .tinted, small: true))
+                                        .fixedSize()
+                                        .help(act.help)
+                                }
+                            }
+                            .frame(width: 64, alignment: .trailing)
+                        }
                     }
-                    .font(Lun.callout)
-                    .lineLimit(1)
                 }
             }
         }
@@ -57,13 +92,44 @@ struct MemoryCard: View {
     private var entries: [Entry] {
         let colors = HolderColours.assign(breakdown.holders)
         var entries = zip(breakdown.holders, zip(breakdown.shares, colors)).map { holder, rest in
-            Entry(id: holder.id, title: holder.title, bytes: holder.bytes, share: rest.0, color: rest.1)
+            var entry = Entry(id: holder.id, title: holder.title, bytes: holder.bytes, share: rest.0, color: rest.1)
+            if holder.workloads.count > 1 {
+                idle(&entry, holder.workloads)
+            } else if let workload = holder.workloads.first {
+                work(&entry, workload)
+            }
+            return entry
         }
         if breakdown.restShare >= 0.01 {
             entries.append(Entry(id: "rest", title: entries.isEmpty ? "In use" : "Other", bytes: breakdown.restBytes,
                                  share: breakdown.restShare, color: Lun.rest))
         }
         return entries
+    }
+
+    /// One agent's or one checkout's row.
+    private func work(_ entry: inout Entry, _ workload: Workload) {
+        let paused = model.isPaused(workload)
+        entry.paused = paused
+        entry.line = workload.summary(paused: paused)
+        if paused {
+            entry.act = Act(label: "Resume", filled: true, help: "Let It Carry On") { model.resume(workload) }
+        } else if !workload.leftoverIDs.isEmpty {
+            entry.act = Act(label: "End", help: "End What Nothing Has Used for an Hour") { model.endLeftovers(of: [workload]) }
+        } else if model.canPause(workload) {
+            let help = workload.agentIDs.isEmpty ? "Freeze It Until You Resume" : "Freeze What It Runs; the Agent Keeps Its Place"
+            entry.act = Act(label: "Pause", help: help) { model.pause(workload) }
+        }
+    }
+
+    /// Dev servers left running in several checkouts, as one row.
+    private func idle(_ entry: inout Entry, _ workloads: [Workload]) {
+        var projects: [String] = []
+        for workload in workloads where !projects.contains(workload.project) { projects.append(workload.project) }
+        let names = projects.count > 2 ? "\(projects[0]) and \(projects.count - 1) more" : projects.joined(separator: ", ")
+        let quiet = workloads.map(\.quietFor).min() ?? 0
+        entry.line = "Idle for \(Format.minutes(quiet)) · \(names)"
+        entry.act = Act(label: "End", help: "End These Dev Servers") { model.endLeftovers(of: workloads) }
     }
 }
 
@@ -88,12 +154,6 @@ enum HolderColours {
     }
 
     private static func preferred(_ holder: MemoryHolder) -> Int {
-        switch holder.kind {
-        case .build: return 2
-        case .agent: return 0
-        case .languageServer: return 1
-        default: break
-        }
         if let path = holder.appPath, let hue = iconHue(path) {
             func distance(_ index: Int) -> Double {
                 let d = abs(hues[index] - hue)
@@ -101,7 +161,7 @@ enum HolderColours {
             }
             return hues.indices.min { distance($0) < distance($1) } ?? 0
         }
-        // No icon to go by: a colour that is at least the same every time.
+        // An agent's work has no icon to go by: a colour that is at least the same every time.
         return Int(holder.id.utf8.reduce(UInt32(0)) { ($0 &* 31) &+ UInt32($1) } % UInt32(hues.count))
     }
 

@@ -25,16 +25,35 @@ public enum Demo {
                   pids: Array(pid...(pid + 14)), repo: repo(branch), agentName: agent ? "claude" : nil, appPath: nil,
                   footprint: memory, cpuPercent: 420, diskWritePerSec: 0)
         }
+        func agent(_ pid: Int32, _ branch: String) -> Cause {
+            Cause(id: "agent:\(pid)", kind: .agent, title: "Claude agent", detail: "my-app · \(branch)", anchorPID: pid,
+                  pids: [pid], repo: repo(branch), agentName: "claude", appPath: nil, footprint: gb / 4, cpuPercent: 9,
+                  diskWritePerSec: 0, agentPID: pid)
+        }
+        func browser(_ pid: Int32, _ branch: String) -> Cause {
+            Cause(id: "browser:\(pid)", kind: .browser, title: "Test browser", detail: "my-app · \(branch) · claude agent",
+                  anchorPID: pid, pids: [pid, pid + 1], repo: repo(branch), agentName: "claude", appPath: nil,
+                  footprint: gb / 5, cpuPercent: 6, diskWritePerSec: 0)
+        }
+        // A dev server from an agent that finished hours ago.
+        let website = Cause(id: "server:/Users/you/Sites/website", kind: .server, title: "Dev server", detail: "website · main",
+                            anchorPID: 700, pids: [700, 701, 702],
+                            repo: RepoInfo(root: "/Users/you/Sites/website", project: "website", branch: "main", isWorktree: false),
+                            agentName: nil, appPath: nil, footprint: 2 * gb + gb / 10, cpuPercent: 0.2, diskWritePerSec: 0)
         let mail = Cause(id: "app:/System/Applications/Mail.app", kind: .app, title: "Mail", detail: "5 processes",
                          anchorPID: 900, pids: [900, 901], repo: nil, agentName: nil, appPath: "/System/Applications/Mail.app",
                          footprint: gb + gb / 2, cpuPercent: 160, diskWritePerSec: 0)
         let causes = [
-            build(100, "feat/search", 5 * gb + gb / 2),
-            build(200, "feat/offline-sync", 4 * gb + gb / 3),
-            build(300, "fix/login-redirect", 4 * gb),
+            build(100, "feat/search", 5 * gb),
+            build(200, "feat/offline-sync", 4 * gb),
+            build(300, "fix/login-redirect", 3 * gb + gb * 4 / 5),
             Cause(id: "build:400", kind: .build, title: "Swift index build", detail: "my-app · feat/search · by sourcekit-lsp",
                   anchorPID: 400, pids: Array(400...405), repo: repo("feat/search"), agentName: "claude", appPath: nil,
-                  footprint: 3 * gb + gb / 2, cpuPercent: 300, diskWritePerSec: 0),
+                  footprint: 3 * gb, cpuPercent: 300, diskWritePerSec: 0),
+            agent(150, "feat/search"), agent(250, "feat/offline-sync"), agent(350, "fix/login-redirect"),
+            browser(260, "feat/offline-sync"), browser(264, "feat/offline-sync"),
+            browser(268, "feat/offline-sync"), browser(272, "feat/offline-sync"),
+            website,
             mail,
             Cause(id: "proc:WindowServer", kind: .system, title: "WindowServer", detail: "macOS", anchorPID: 168, pids: [168],
                   repo: nil, agentName: nil, appPath: nil, footprint: gb + gb / 3, cpuPercent: 23, diskWritePerSec: 0),
@@ -43,7 +62,19 @@ public enum Demo {
                                  path: "/System/Library/Frameworks/WebKit.framework/XPCServices/com.apple.WebKit.WebContent",
                                  responsiblePID: 900, footprint: gb, cpuPercent: 157, cpuTime: 123_400, age: 180_000)
         let findings = Detectors.findings(system: system, causes: causes, processes: [page])
-        return Snapshot(system: system, causes: causes, findings: findings, topProcesses: [page])
+        return Snapshot(system: system, causes: causes, findings: findings, topProcesses: [page], workloads: workloads(causes))
+    }
+
+    /// The paused demo freezes this one.
+    static let pausedWorkload = "work:/Users/you/.t3/worktrees/my-app/fix/login-redirect"
+
+    /// What a monitor would have worked out after watching for a while: the agents busy, the dev server idle for two hours.
+    static func workloads(_ causes: [Cause]) -> [Workload] {
+        Workloads.group(causes).map { workload in
+            var workload = workload
+            if workload.agentIDs.isEmpty { workload.quietFor = 2 * 3_600 }
+            return workload
+        }
     }
 
     /// The same Mac an hour later: one app open, memory to spare.
@@ -61,7 +92,8 @@ public enum Demo {
                   agentName: nil, appPath: "/Applications/\(name).app", footprint: memory, cpuPercent: 4, diskWritePerSec: 0)
         }
         snapshot.causes = [app("Xcode", 500, 4 * gb + gb * 3 / 5), app("Safari", 600, 2 * gb + gb * 3 / 5)]
-            + snapshot.causes.filter { $0.kind != .build }
+            + snapshot.causes.filter { $0.kind != .build && $0.kind != .browser }
+        snapshot.workloads = workloads(snapshot.causes)
         snapshot.findings = Detectors.findings(system: snapshot.system, causes: snapshot.causes, processes: [])
         return snapshot
     }
@@ -211,7 +243,7 @@ extension AppModel {
             apply(Demo.snapshot())
             slowSince = Date().addingTimeInterval(-4 * 60)
             setDiagnosis(Demo.diagnosis)
-            if paused { setDemoPaused("build:300") }
+            if paused { setDemoPaused(Demo.pausedWorkload) }
         }
         setDemoGate()
         let report = Demo.diskReport()

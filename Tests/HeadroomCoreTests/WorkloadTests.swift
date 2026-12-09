@@ -109,7 +109,7 @@ private func snapshot(_ causes: [Cause]) -> Snapshot {
     #expect(Set(work.browserIDs) == ["browser:220", "browser:230"])
     #expect(work.serverIDs == ["server:\(site)"])
     #expect(work.footprint == webTree().filter { $0.pid >= 200 && $0.pid < 300 }.reduce(0) { $0 + $1.footprint })
-    #expect(work.summary() == "Working · 2 test browsers, dev server")
+    #expect(work.summary() == "2 test browsers, dev server")
     #expect(work.summary(paused: true) == "Paused · 2 test browsers, dev server")
     // The host app is no workload, and the orphan is one of its own.
     #expect(snapshot.workloads.map(\.id).sorted() == ["work:\(other)", "work:\(site)"])
@@ -135,7 +135,10 @@ private func snapshot(_ causes: [Cause]) -> Snapshot {
     #expect(snapshot.workloads.count == 1)
     #expect(snapshot.workloads[0].title == "shop · feat/cart")
     #expect(snapshot.workloads[0].buildIDs == ["build:211"])
-    #expect(snapshot.workloads[0].summary() == "Working · build")
+    #expect(snapshot.workloads[0].summary() == "Build")
+    var resting = snapshot.workloads[0]
+    resting.buildIDs = []
+    #expect(resting.summary() == "Working")
 }
 
 @Test func leftoversNeedAnHourOfQuietAndNoBuildBesideThem() {

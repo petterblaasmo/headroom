@@ -49,21 +49,22 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
     /// Nothing but leftovers: no agent is around to miss them.
     public var isLeftover: Bool { agentIDs.isEmpty && !leftoverIDs.isEmpty }
 
-    /// One line on what is going on: "Working · build, 4 test browsers", "Idle for 2 h · dev server".
+    /// One line on what is going on: "Build, 4 test browsers", "Idle for 2 h · dev server", "Paused · build".
+    /// While it works, what it runs says so already; the state is only named when it is not the usual one.
     public func summary(paused: Bool = false) -> String {
-        var state: String?
-        if paused {
-            state = "Paused"
-        } else if quietFor >= 300 {
-            state = "Idle for \(Format.minutes(quietFor))"
-        } else if !agentIDs.isEmpty {
-            state = "Working"
-        }
         func count(_ ids: [String], _ one: String) -> String? {
             ids.isEmpty ? nil : ids.count == 1 ? one : "\(ids.count) \(one)s"
         }
         let things = [count(buildIDs, "build"), count(browserIDs, "test browser"), count(serverIDs, "dev server")]
             .compactMap { $0 }.joined(separator: ", ")
+        var state: String?
+        if paused {
+            state = "Paused"
+        } else if quietFor >= 300 {
+            state = "Idle for \(Format.minutes(quietFor))"
+        } else if things.isEmpty {
+            state = agentIDs.isEmpty ? "Running" : "Working"
+        }
         let line = [state, things.isEmpty ? nil : things].compactMap { $0 }.joined(separator: " · ")
         return line.prefix(1).uppercased() + line.dropFirst()
     }
