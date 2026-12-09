@@ -55,5 +55,14 @@ extension AppModel {
 
     public func clearConversation() {
         askTurns.removeAll()
+        page = .overview
+    }
+
+    /// Opens the conversation on a question about one slow moment.
+    public func ask(about moment: SlowMoment) {
+        let time = DateFormatter()
+        time.dateFormat = "HH:mm"
+        page = .ask
+        Task { await ask("Why was it slow at \(time.string(from: moment.start))?") }
     }
 }

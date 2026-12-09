@@ -77,6 +77,11 @@ extension AppModel {
         confirmingClean = false
     }
 
+    public func deselectAll(_ safety: CleanupSafety) {
+        selection.subtract(diskReport?.items(safety).map(\.id) ?? [])
+        confirmingClean = false
+    }
+
     public func toggle(_ item: CleanupItem) {
         guard item.safety != .keep else { return }
         if selection.contains(item.id) { selection.remove(item.id) } else { selection.insert(item.id) }
@@ -112,6 +117,7 @@ extension AppModel {
             diskReport = report
         }
         selection.subtract(removed)
+        if result.freedBytes > 0 { show(toast: "Freed \(Format.bytes(UInt64(result.freedBytes)))") }
         Task { await refresh() }
     }
 

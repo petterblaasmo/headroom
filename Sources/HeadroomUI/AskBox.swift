@@ -1,19 +1,16 @@
 import HeadroomCore
 import SwiftUI
 
-/// The field at the bottom of the menu. Asking opens the conversation on its own page,
+/// The field at the foot of the menu. Asking opens the conversation on its own page,
 /// so answers never push the overview down.
 struct AskField: View {
     @Bindable var model: AppModel
     @Environment(\.isSnapshotRender) private var rendering
 
-    private let placeholder = "Ask Claude about your Mac"
+    private let placeholder = "Ask about your Mac"
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "sparkle")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Lun.eyebrow)
+        HStack(spacing: Lun.space2) {
             if rendering {
                 Text(placeholder).foregroundStyle(Lun.muted)
             } else {
@@ -26,18 +23,14 @@ struct AskField: View {
             if model.isAsking {
                 ProgressView().controlSize(.mini)
             } else if model.page == .overview && !model.askTurns.isEmpty {
-                Button { model.page = .ask } label: {
-                    Image(systemName: "text.bubble")
-                        .font(.system(size: 12))
-                }
-                .buttonStyle(QuietButtonStyle())
-                .help("Show the conversation")
+                IconButton(symbol: "text.bubble", help: "Show the Conversation", small: true) { model.page = .ask }
             }
         }
         .font(Lun.body)
-        .padding(.horizontal, 12)
-        .frame(height: 30)
-        .background(Lun.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .frame(height: Lun.rowHeight)
+        .background(Lun.wash, in: RoundedRectangle(cornerRadius: Lun.radius, style: .continuous))
     }
 
     private func submit() {
@@ -52,70 +45,63 @@ struct AskView: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 10) {
-                BackButton { model.page = .overview }
-                Text("Ask Claude")
-                    .font(Lun.smallLabel)
-                    .foregroundStyle(Lun.eyebrow)
+        VStack(alignment: .leading, spacing: Lun.space4) {
+            HStack {
+                IconButton(symbol: "chevron.left", help: "Back") { model.page = .overview }
                 Spacer()
                 if !model.askTurns.isEmpty && !model.isAsking {
                     Button("Clear") { model.clearConversation() }
-                        .buttonStyle(QuietButtonStyle())
+                        .buttonStyle(LunLinkStyle())
+                        .padding(.trailing, Lun.space2)
                 }
             }
-            if model.askTurns.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("What do you want to know?")
-                        .lunHeadline()
-                    Text("Claude reads the last two weeks of history to answer.")
-                        .font(Lun.body)
-                        .foregroundStyle(Lun.muted)
-                }
-            } else {
-                BoundedScroll(maxHeight: 420, anchor: .bottom) { turns }
-            }
+            .padding(.horizontal, Lun.space2)
+            .padding(.top, Lun.space1)
+            BoundedScroll(maxHeight: 400, anchor: .bottom) { turns }
             if !model.isAsking, let followUps = model.askTurns.last?.answer?.followUps, !followUps.isEmpty {
-                Flow(spacing: 6) {
+                Flow {
                     ForEach(followUps, id: \.self) { question in
                         Button(question) { Task { await model.ask(question) } }
-                            .buttonStyle(PillButtonStyle())
+                            .buttonStyle(LunButtonStyle())
                     }
                 }
+                .padding(.horizontal, Lun.space4)
             }
             AskField(model: model)
         }
     }
 
     private var turns: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: Lun.space6) {
             ForEach(model.askTurns) { turn in
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: Lun.space15) {
                     Text(turn.question)
-                        .font(Lun.label)
+                        .font(Lun.callout)
+                        .foregroundStyle(Lun.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     if let answer = turn.answer {
                         Text(answer.answer)
                             .font(Lun.body)
-                            .foregroundStyle(Lun.muted)
-                            .lineSpacing(2)
+                            .lineSpacing(3)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     } else if let error = turn.error {
                         Text(error)
-                            .font(Lun.small)
-                            .foregroundStyle(Lun.danger)
+                            .font(Lun.body)
+                            .foregroundStyle(Lun.muted)
+                            .fixedSize(horizontal: false, vertical: true)
                     } else {
-                        HStack(spacing: 6) {
+                        HStack(spacing: Lun.space15) {
                             ProgressView().controlSize(.mini)
-                            Text("Reading the history…")
+                            Text("Reading the history")
                         }
-                        .font(Lun.small)
+                        .font(Lun.callout)
                         .foregroundStyle(Lun.muted)
                     }
                 }
             }
         }
+        .padding(.horizontal, Lun.space4)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

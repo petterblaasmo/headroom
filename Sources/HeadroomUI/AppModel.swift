@@ -13,7 +13,11 @@ public final class AppModel {
     public private(set) var snapshot: Snapshot?
     /// Causes this app froze with SIGSTOP. Resumed on quit so nothing is left frozen by accident.
     public private(set) var paused: [String: [Int32]] = [:]
+    /// Something that went wrong with an action; stays until the next one.
     public var notice: String?
+    /// Two or three words confirming what just happened; leaves by itself.
+    public private(set) var toast: String?
+    @ObservationIgnored private var toastTask: Task<Void, Never>?
 
     public private(set) var diagnosis: Diagnosis?
     public private(set) var diagnosisActions: [SuggestedAction] = []
@@ -93,10 +97,10 @@ public final class AppModel {
         let link = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/headroom").path
         let path = FileManager.default.isExecutableFile(atPath: link) ? link : cli
         do {
-            let file = try HookInstaller.install(cli: path, timeout: settings.maxWaitSeconds + 60)
-            notice = "Build gate added to \(file.path.abbreviatingWithTildeInPath). New agent sessions use it."
+            _ = try HookInstaller.install(cli: path, timeout: settings.maxWaitSeconds + 60)
+            show(toast: "Gate added")
         } catch {
-            notice = "Could not update Claude Code settings: \(error.localizedDescription)"
+            notice = "Couldn’t change Claude Code’s settings: \(error.localizedDescription)"
         }
         refreshHookStatus()
     }
@@ -104,7 +108,7 @@ public final class AppModel {
     public func uninstallHook() {
         _ = try? HookInstaller.uninstall()
         refreshHookStatus()
-        notice = "Build gate removed from Claude Code settings."
+        show(toast: "Gate removed")
     }
 
     public func start(interval: Duration = .seconds(3)) {
@@ -209,6 +213,11 @@ public final class AppModel {
         ])
     }
 
+    /// For screenshots and previews: a paused cause, without touching a process.
+    func setDemoPaused(_ id: String) {
+        paused[id] = []
+    }
+
     /// For screenshots and previews.
     func setDiagnosis(_ diagnosis: Diagnosis) {
         self.diagnosis = diagnosis
@@ -220,31 +229,61 @@ public final class AppModel {
 
     public func isPaused(_ cause: Cause) -> Bool { paused[cause.id] != nil }
 
+    /// Shows a toast for two seconds; a new one replaces the old.
+    public func show(toast text: String) {
+        toast = text
+        toastTask?.cancel()
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            self?.toast = nil
+        }
+    }
+
+    /// What the paused notice says: the one thing by name, or how many.
+    public var pausedSummary: String? {
+        guard !paused.isEmpty else { return nil }
+        if paused.count == 1, let id = paused.keys.first, let title = snapshot?.cause(id)?.title { return "\(title) paused" }
+        return "\(paused.count) things paused"
+    }
+
+    public func resumePaused() {
+        resumeAllPaused()
+        show(toast: "Resumed")
+        Task { await refresh() }
+    }
+
     public func perform(_ action: SuggestedAction) {
         let cause = action.causeID.flatMap { snapshot?.cause($0) }
+        notice = nil
         switch action.kind {
         case .pause:
             guard let cause else { return }
             let failed = ProcessControl.pause(cause.pids)
             paused[cause.id] = cause.pids
-            notice = failed.isEmpty ? "Paused \(cause.title). Resume it when there is room." : "Could not pause \(failed.count) of \(cause.pids.count) processes."
+            // The paused notice says it worked; only a failure needs words.
+            if !failed.isEmpty { notice = "Couldn’t pause \(failed.count) of \(cause.pids.count) processes." }
         case .resume:
             let pids = cause.map { Array(Set($0.pids).union(paused[$0.id] ?? [])) } ?? action.causeID.flatMap { paused[$0] } ?? []
             ProcessControl.resume(pids)
             if let id = action.causeID { paused[id] = nil }
-            notice = "Resumed \(cause?.title ?? "processes")."
+            show(toast: "\(cause?.title ?? "Processes") resumed")
         case .terminate:
             guard let cause else { return }
             if let id = action.causeID { paused[id] = nil }
             Task { await ProcessControl.terminate(cause.pids) }
-            notice = "Ending \(cause.title)…"
+            show(toast: "Ending \(cause.title)")
         case .killProcess:
             guard let pid = action.pid else { return }
             Task { await ProcessControl.terminate([pid], grace: 2) }
-            notice = "Ending process \(pid)…"
+            show(toast: "Ending process")
         case .quitApp:
             guard let cause, let app = NSRunningApplication(processIdentifier: cause.anchorPID) else { return }
-            notice = app.terminate() ? "Asked \(cause.title) to quit." : "\(cause.title) did not accept the quit request."
+            if app.terminate() {
+                show(toast: "Quitting \(cause.title)")
+            } else {
+                notice = "\(cause.title) didn’t quit."
+            }
         case .revealInFinder:
             guard let root = cause?.repo?.root ?? cause?.appPath else { return }
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: root)])

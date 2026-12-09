@@ -173,7 +173,7 @@ extension Demo {
 
 extension AppModel {
     /// Loads the demo snapshot instead of measuring the real machine: slowing down, or `calm` an hour later.
-    public func loadDemo(calm: Bool = false) {
+    public func loadDemo(calm: Bool = false, paused: Bool = false) {
         recordsHistory = false
         moments = Demo.moments()
         if calm {
@@ -187,6 +187,7 @@ extension AppModel {
             apply(Demo.snapshot())
             slowSince = Date().addingTimeInterval(-4 * 60)
             setDiagnosis(Demo.diagnosis)
+            if paused { setDemoPaused("build:300") }
         }
         setDemoGate()
         let report = Demo.diskReport()

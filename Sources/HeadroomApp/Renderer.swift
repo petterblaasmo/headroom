@@ -2,19 +2,20 @@ import AppKit
 import HeadroomUI
 import SwiftUI
 
-/// Renders the popover to a PNG without opening a window: `HeadroomApp --render out.png [--dark] [--demo] [--calm] [--page disk|ask]`.
+/// Renders the popover to a PNG without opening a window: `HeadroomApp --render out.png [--dark] [--demo] [--calm|--paused] [--page disk|ask]`.
 /// `--demo` uses made-up data so screenshots never show real process or branch names.
 /// Used for screenshots in PRs and to check the layout.
 @MainActor
 enum Renderer {
-    static func run(output: String, dark: Bool, demo: Bool, calm: Bool = false, page: AppModel.Page = .overview) {
+    static func run(output: String, dark: Bool, demo: Bool, calm: Bool = false, paused: Bool = false,
+                    page: AppModel.Page = .overview) {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         Task { @MainActor in
             let model = AppModel()
             if demo {
-                model.loadDemo(calm: calm)
+                model.loadDemo(calm: calm, paused: paused)
             } else {
                 model.refreshMoments()
                 // Several samples so rates have data.
