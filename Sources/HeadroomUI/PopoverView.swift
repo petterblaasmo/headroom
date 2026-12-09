@@ -1,9 +1,9 @@
 import AppKit
-import Charts
 import HeadroomCore
 import ServiceManagement
 import SwiftUI
 
+/// The menu answers two questions: is the Mac slow right now and why, and when was it slow today.
 public struct PopoverView: View {
     @Bindable var model: AppModel
     var showsFooter: Bool
@@ -14,30 +14,26 @@ public struct PopoverView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 20) {
             switch model.page {
             case .disk:
                 JanitorView(model: model)
             case .ask:
                 AskView(model: model)
-            case .why:
-                WhyView(model: model)
             case .overview:
                 if let snapshot = model.snapshot {
-                    StatusHeader(model: model, snapshot: snapshot)
-                    MetricRow(model: model, system: snapshot.system)
-                    TopUsers(model: model, snapshot: snapshot)
-                    VStack(spacing: 0) {
-                        Hairline()
-                        DiskRow(model: model)
-                        Hairline()
-                        GateRow(model: model, running: snapshot.builds.count)
-                        Hairline()
+                    if let since = model.slowSince {
+                        SlowNow(model: model, snapshot: snapshot, since: since)
+                    } else {
+                        CalmHeader(moments: model.moments)
                     }
+                    Timeline(moments: model.slowSince == nil ? model.moments : model.moments.filter { !$0.ongoing },
+                             earlier: model.slowSince != nil)
+                    SpaceSuggestion(model: model)
                 } else {
                     ProgressView()
                         .controlSize(.small)
-                        .frame(maxWidth: .infinity, minHeight: 160)
+                        .frame(maxWidth: .infinity, minHeight: 120)
                 }
                 if let notice = model.notice {
                     Text(notice)
@@ -45,14 +41,17 @@ public struct PopoverView: View {
                         .foregroundStyle(Lun.muted)
                         .transition(.opacity)
                 }
-                HStack(spacing: 10) {
-                    AskField(model: model)
-                    if showsFooter { SettingsMenu(model: model) }
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 10) {
+                        AskField(model: model)
+                        if showsFooter { SettingsMenu(model: model) }
+                    }
+                    if let system = model.snapshot?.system { Numbers(system: system) }
                 }
             }
         }
         .padding(20)
-        .frame(width: 360)
+        .frame(width: 340)
         .background(Lun.paper)
         .foregroundStyle(Lun.ink)
         .tint(Lun.ink)
@@ -61,52 +60,32 @@ public struct PopoverView: View {
     }
 }
 
-// MARK: - Header
+// MARK: - Now
 
-/// The state in one word, one sentence on why, and the few things to do about it.
-/// Claude's explanation and the full findings open on their own page under "Why".
-struct StatusHeader: View {
+/// While the Mac lags: how long, Claude's one sentence on why, and up to two fixes.
+struct SlowNow: View {
     let model: AppModel
     let snapshot: Snapshot
+    let since: Date
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Circle()
-                    .fill(snapshot.severity.color)
-                    .frame(width: 6, height: 6)
-                Text(snapshot.severity.word)
+                Circle().fill(tint).frame(width: 6, height: 6)
+                Text("Slow for \(Format.minutes(snapshot.system.timestamp.timeIntervalSince(since)))")
                     .font(Lun.smallLabel)
-                    .foregroundStyle(snapshot.severity.color)
+                    .foregroundStyle(tint)
                 Spacer()
                 ClaudeControl(model: model)
             }
             Text(headline)
                 .lunHeadline()
                 .fixedSize(horizontal: false, vertical: true)
-            if let subline {
-                Text(subline)
-                    .font(Lun.body)
-                    .foregroundStyle(Lun.muted)
-                    .lineLimit(2)
-            }
-            if !actions.isEmpty || hasDetails {
+            if !actions.isEmpty {
                 Flow(spacing: 6) {
                     ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
                         Button(action.label) { model.perform(action) }
                             .buttonStyle(PillButtonStyle(kind: index == 0 ? .primary : .secondary))
-                    }
-                    if hasDetails {
-                        Button { model.page = .why } label: {
-                            HStack(spacing: 3) {
-                                Text("Why")
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 9, weight: .semibold))
-                            }
-                        }
-                        .buttonStyle(QuietButtonStyle())
-                        .padding(.leading, actions.isEmpty ? 0 : 4)
-                        .frame(height: actions.isEmpty ? nil : 26)
                     }
                 }
             }
@@ -118,105 +97,23 @@ struct StatusHeader: View {
         }
     }
 
+    private var tint: Color { snapshot.system.pressure == .critical ? Lun.danger : Lun.unsafe }
+
     private var warnings: [Finding] { snapshot.findings.filter { $0.severity >= .warning } }
 
     private var headline: String {
-        if let diagnosis = model.diagnosis { return diagnosis.headline }
-        if let first = warnings.first { return first.title }
-        return "Your Mac has headroom."
-    }
-
-    private var subline: String? {
-        guard model.diagnosis == nil else { return nil }
-        if !warnings.isEmpty {
-            let rest = warnings.dropFirst().prefix(2).map(\.title)
-            return rest.isEmpty ? nil : rest.joined(separator: " · ")
-        }
-        let s = snapshot.system
-        return "\(Format.bytes(s.physicalMemory - min(s.usedMemory, s.physicalMemory))) memory free · \(Format.bytes(s.diskFree)) disk free"
+        model.diagnosis?.headline ?? warnings.first?.title ?? "Memory is running low."
     }
 
     private var actions: [SuggestedAction] {
         let all = model.diagnosis != nil ? model.diagnosisActions : warnings.flatMap(\.actions)
         return Array(all.filter { action in
             action.kind != .pause || !(action.causeID.map { model.paused[$0] != nil } ?? false)
-        }.prefix(3))
-    }
-
-    private var hasDetails: Bool { model.diagnosis != nil || !snapshot.findings.isEmpty }
-}
-
-/// Claude's full explanation, or every finding when Claude hasn't been asked.
-/// A page of its own, scrolled when long, so it can never make the menu taller than the screen.
-struct WhyView: View {
-    let model: AppModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 10) {
-                BackButton { model.page = .overview }
-                Text("Why")
-                    .font(Lun.smallLabel)
-                    .foregroundStyle(Lun.eyebrow)
-                Spacer()
-            }
-            BoundedScroll(maxHeight: 440) {
-                content
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-    }
-
-    @ViewBuilder private var content: some View {
-        if let diagnosis = model.diagnosis {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(diagnosis.headline)
-                        .font(.system(size: 15, weight: .semibold))
-                        .tracking(-0.2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(diagnosis.explanation)
-                        .font(Lun.body)
-                        .foregroundStyle(Lun.muted)
-                        .lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if !diagnosis.prevention.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Next time")
-                            .font(Lun.label)
-                        ForEach(diagnosis.prevention, id: \.self) { tip in
-                            Text(tip)
-                                .font(Lun.body)
-                                .foregroundStyle(Lun.muted)
-                                .lineSpacing(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-            }
-        } else if let findings = model.snapshot?.findings, !findings.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                ForEach(findings) { finding in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(finding.title)
-                            .font(Lun.label)
-                        Text(finding.detail)
-                            .font(Lun.small)
-                            .foregroundStyle(Lun.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-        } else {
-            Text("Nothing is wrong right now.")
-                .font(Lun.body)
-                .foregroundStyle(Lun.muted)
-        }
+        }.prefix(2))
     }
 }
 
-/// Top right of the header: ask Claude, or when it last answered.
+/// Top right while slow: Claude thinking, a button to ask again, or one to ask at all.
 struct ClaudeControl: View {
     let model: AppModel
 
@@ -228,15 +125,12 @@ struct ClaudeControl: View {
             }
             .font(Lun.small)
             .foregroundStyle(Lun.muted)
-        } else if let date = model.diagnosis?.generatedAt {
+        } else if model.diagnosis != nil {
             Button {
                 Task { await model.explain() }
             } label: {
-                HStack(spacing: 5) {
-                    Text("Claude · \(date, format: .relative(presentation: .named))")
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 10, weight: .semibold))
-                }
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 11, weight: .semibold))
             }
             .buttonStyle(QuietButtonStyle())
             .help("Ask Claude again")
@@ -254,293 +148,134 @@ struct ClaudeControl: View {
     }
 }
 
-// MARK: - Metrics
+// MARK: - Today
 
-struct MetricRow: View {
+struct CalmHeader: View {
+    let moments: [SlowMoment]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Circle().fill(Lun.safe).frame(width: 6, height: 6)
+                Text("Fine now")
+                    .font(Lun.smallLabel)
+                    .foregroundStyle(Lun.safe)
+            }
+            Text(headline)
+                .lunHeadline()
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var headline: String {
+        let total = Format.minutes(moments.map(\.duration).reduce(0, +))
+        switch moments.count {
+        case 0: return "No slowdowns today."
+        case 1: return "Slow once today, for \(total)."
+        case 2: return "Slow twice today, \(total) in all."
+        default: return "Slow \(moments.count) times today, \(total) in all."
+        }
+    }
+}
+
+/// Today's slow moments, newest first, each with Claude's reason or what the rules saw.
+struct Timeline: View {
+    let moments: [SlowMoment]
+    /// True under a slowdown that is still going, where these are the earlier ones.
+    let earlier: Bool
+
+    private static let time: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    var body: some View {
+        if !moments.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                if earlier {
+                    Text("Earlier today")
+                        .font(Lun.smallLabel)
+                        .foregroundStyle(Lun.muted)
+                }
+                ForEach(moments.reversed().prefix(4)) { moment in
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(Self.time.string(from: moment.start))
+                            .font(Lun.small)
+                            .foregroundStyle(Lun.muted)
+                            .monospacedDigit()
+                            .frame(width: 34, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(Format.minutes(moment.duration)) slow")
+                                .font(Lun.label)
+                            Text(moment.reason ?? moment.cause)
+                                .font(Lun.small)
+                                .foregroundStyle(Lun.muted)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                if moments.count > 4 {
+                    Text("\(moments.count - 4) earlier")
+                        .font(Lun.small)
+                        .foregroundStyle(Lun.muted)
+                        .padding(.leading, 46)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Space
+
+/// One line when the disk scan found something to free; the janitor page is behind it.
+struct SpaceSuggestion: View {
     let model: AppModel
+
+    var body: some View {
+        if model.isScanning || (model.diskReport?.bytes(.safe) ?? 0) > 0 {
+            VStack(spacing: 0) {
+                Hairline()
+                Button { model.page = .disk } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "sparkle")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Lun.eyebrow)
+                        if model.isScanning {
+                            Text("Looking for space to free…").font(Lun.label)
+                        } else if let report = model.diskReport {
+                            Text("\(Format.bytes(report.bytes(.safe))) can be freed").font(Lun.label)
+                        }
+                        Spacer()
+                        Text("Review")
+                            .font(Lun.smallLabel)
+                            .foregroundStyle(Lun.muted)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(Lun.faint)
+                    }
+                    .frame(minHeight: 40)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Hairline()
+            }
+        }
+    }
+}
+
+/// The raw numbers, kept to one quiet line.
+struct Numbers: View {
     let system: SystemStats
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            Metric(title: "Memory", value: Format.bytes(system.usedMemory),
-                   alert: system.pressure == .critical ? Lun.danger : system.pressure == .warning ? Lun.unsafe : nil,
-                   points: model.memoryHistory, range: 0...1)
-                .help("\(Format.bytes(system.usedMemory)) of \(Format.bytes(system.physicalMemory)) in use, pressure \(system.pressure.rawValue)")
-            Metric(title: "Swap", value: Format.bytes(system.swapUsed),
-                   alert: system.swapPerSec >= 10 * 1_048_576 ? Lun.danger : system.swapFraction > 0.7 ? Lun.unsafe : nil,
-                   points: model.swapHistory, range: nil)
-                .help("Moving \(Format.rate(system.swapPerSec)), \(Format.bytes(system.swapTotal)) set aside")
-            Metric(title: "CPU", value: Format.percent(system.cpuUser + system.cpuSystem),
-                   alert: system.cpuSystem > 0.3 ? Lun.unsafe : nil,
-                   points: model.cpuHistory, range: 0...1)
-                .help("\(Format.percent(system.cpuSystem)) in the kernel, load \(String(format: "%.0f", system.loadAverage)) on \(system.cores) cores")
-            Metric(title: "Free disk", value: Format.bytes(system.diskFree),
-                   alert: system.diskFreeFraction < 0.05 ? Lun.danger : system.diskFreeFraction < 0.15 ? Lun.unsafe : nil,
-                   points: model.diskHistory, range: nil)
-                .help("Reading and writing \(Format.rate(system.diskReadPerSec + system.diskWritePerSec))")
-        }
-    }
-}
-
-struct Metric: View {
-    let title: String
-    let value: String
-    let alert: Color?
-    let points: [HistoryPoint]
-    let range: ClosedRange<Double>?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(Lun.small)
-                .foregroundStyle(Lun.muted)
-            Text(value)
-                .font(.system(size: 15, weight: .semibold))
-                .tracking(-0.2)
-                .monospacedDigit()
-                .foregroundStyle(alert ?? Lun.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Sparkline(points: points, tint: Lun.faint, range: range)
-                .frame(height: 16)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-struct Sparkline: View {
-    let points: [HistoryPoint]
-    let tint: Color
-    let range: ClosedRange<Double>?
-
-    var body: some View {
-        let top = range?.upperBound ?? max(points.map(\.value).max() ?? 1, 1)
-        Chart(points) { point in
-            LineMark(x: .value("Time", point.date), y: .value("Value", point.value))
-                .foregroundStyle(tint)
-                .lineStyle(StrokeStyle(lineWidth: 1.25, lineCap: .round))
-                .interpolationMethod(.monotone)
-        }
-        .chartXAxis(.hidden)
-        .chartYAxis(.hidden)
-        .chartYScale(domain: 0...top)
-        .chartLegend(.hidden)
-    }
-}
-
-// MARK: - Who is using it
-
-struct TopUsers: View {
-    let model: AppModel
-    let snapshot: Snapshot
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Using the most")
-                .font(Lun.smallLabel)
-                .foregroundStyle(Lun.muted)
-                .padding(.bottom, 6)
-            ForEach(snapshot.causes.prefix(4)) { cause in
-                CauseRow(cause: cause, model: model)
-            }
-        }
-    }
-}
-
-struct CauseRow: View {
-    let cause: Cause
-    let model: AppModel
-    @State private var hovering = false
-    @Environment(\.isSnapshotRender) private var rendering
-
-    var body: some View {
-        HStack(spacing: 10) {
-            CauseIcon(cause: cause)
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                    Text(cause.title)
-                        .font(Lun.label)
-                        .lineLimit(1)
-                    if model.isPaused(cause) {
-                        Text("Paused")
-                            .font(Lun.small)
-                            .foregroundStyle(Lun.unsafe)
-                    }
-                }
-                Text(cause.detail)
-                    .font(Lun.small)
-                    .foregroundStyle(Lun.muted)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 1) {
-                Text(Format.bytes(cause.footprint))
-                    .font(Lun.label)
-                    .monospacedDigit()
-                Text("\(Format.cpu(cause.cpuPercent)) CPU")
-                    .font(Lun.small)
-                    .foregroundStyle(Lun.muted)
-                    .monospacedDigit()
-            }
-            if !rendering && hasActions {
-                Menu {
-                    actions
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 12, weight: .semibold))
-                }
-                .menuStyle(.button)
-                .buttonStyle(QuietButtonStyle())
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .opacity(hovering ? 1 : 0)
-            }
-        }
-        .padding(.vertical, 5)
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .contextMenu { if hasActions { actions } }
-    }
-
-    private var hasActions: Bool { cause.isControllable || cause.repo != nil || cause.appPath != nil }
-
-    @ViewBuilder private var actions: some View {
-        if cause.isControllable {
-            if model.isPaused(cause) {
-                Button("Resume") { model.perform(SuggestedAction(kind: .resume, causeID: cause.id, label: "Resume")) }
-            } else {
-                Button("Pause") { model.perform(SuggestedAction(kind: .pause, causeID: cause.id, label: "Pause")) }
-            }
-            if cause.kind == .app {
-                Button("Quit \(cause.title)") { model.perform(SuggestedAction(kind: .quitApp, causeID: cause.id, label: "Quit")) }
-            }
-            Button(cause.processCount == 1 ? "End Process" : "End \(cause.processCount) Processes", role: .destructive) {
-                model.perform(SuggestedAction(kind: .terminate, causeID: cause.id, label: "End"))
-            }
-        }
-        if cause.repo != nil || cause.appPath != nil {
-            Divider()
-            Button("Show in Finder") { model.perform(SuggestedAction(kind: .revealInFinder, causeID: cause.id, label: "Show")) }
-        }
-    }
-}
-
-struct CauseIcon: View {
-    let cause: Cause
-
-    var body: some View {
-        Group {
-            if let appPath = cause.appPath {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: appPath))
-                    .resizable()
-            } else {
-                Image(systemName: cause.kind.symbol)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Lun.muted)
-                    .frame(width: 24, height: 24)
-                    .background(Lun.fill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            }
-        }
-        .frame(width: 24, height: 24)
-    }
-}
-
-// MARK: - Rows that lead somewhere
-
-struct NavRow<Trailing: View>: View {
-    let title: String
-    var action: (() -> Void)?
-    @ViewBuilder let trailing: Trailing
-
-    var body: some View {
-        if let action {
-            Button(action: action) { row(chevron: true) }
-                .buttonStyle(.plain)
-        } else {
-            row(chevron: false)
-        }
-    }
-
-    private func row(chevron: Bool) -> some View {
-        HStack(spacing: 8) {
-            Text(title)
-                .font(Lun.label)
-            Spacer()
-            trailing
-            if chevron {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Lun.faint)
-            }
-        }
-        .frame(minHeight: 40)
-        .contentShape(Rectangle())
-    }
-}
-
-struct DiskRow: View {
-    let model: AppModel
-
-    var body: some View {
-        NavRow(title: "Free up space", action: { model.page = .disk }) {
-            if model.isScanning {
-                Text("Scanning…").font(Lun.body).foregroundStyle(Lun.muted)
-            } else if let report = model.diskReport {
-                if report.bytes(.safe) > 0 {
-                    Text(Format.bytes(report.bytes(.safe)))
-                        .font(Lun.label)
-                        .monospacedDigit()
-                        .foregroundStyle(Lun.safe)
-                } else {
-                    Text("Nothing to remove").font(Lun.body).foregroundStyle(Lun.muted)
-                }
-            } else {
-                Text("Scan").font(Lun.body).foregroundStyle(Lun.muted)
-            }
-        }
-    }
-}
-
-struct GateRow: View {
-    let model: AppModel
-    let running: Int
-
-    var body: some View {
-        NavRow(title: "Build gate") {
-            if !model.settings.gateEnabled {
-                Text("Off").font(Lun.body).foregroundStyle(Lun.muted)
-            } else if !model.hookInstalled {
-                Button("Connect") { model.installHook() }
-                    .buttonStyle(PillButtonStyle())
-                    .help("Add the gate to Claude Code so agents wait their turn to build")
-            } else {
-                let waiting = model.gateState.waiting.count
-                if waiting > 0 {
-                    Text("\(waiting) waiting")
-                        .font(Lun.body)
-                        .foregroundStyle(Lun.muted)
-                        .monospacedDigit()
-                }
-                SlotDots(used: running + model.gateState.reservations.count, total: model.settings.maxConcurrentBuilds)
-            }
-        }
-        .help("Agents in Claude Code wait for a free slot before they build")
-    }
-}
-
-struct SlotDots: View {
-    let used: Int
-    let total: Int
-
-    var body: some View {
-        HStack(spacing: 4) {
-            ForEach(0..<total, id: \.self) { index in
-                Circle()
-                    .fill(index < used ? Lun.ink : Lun.fillStrong)
-                    .frame(width: 7, height: 7)
-            }
-        }
-        .accessibilityLabel("\(min(used, total)) of \(total) build slots in use")
+        Text("Memory \(Format.bytes(system.usedMemory)) of \(Format.bytes(system.physicalMemory)) · Swap \(Format.bytes(system.swapUsed)) · \(Format.bytes(system.diskFree)) free")
+            .font(Lun.small)
+            .foregroundStyle(Lun.muted)
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
     }
 }
 
@@ -556,7 +291,8 @@ struct SettingsMenu: View {
             icon
         } else {
             Menu {
-                Toggle("Explain Automatically When Critical", isOn: $model.autoExplain)
+                Toggle("Explain Slowdowns Automatically", isOn: $model.autoExplain)
+                Button("Free Up Space…") { model.page = .disk }
                 Divider()
                 Toggle("Build Gate", isOn: $model.settings.gateEnabled)
                 Picker("Builds at Once", selection: $model.settings.maxConcurrentBuilds) {
@@ -597,18 +333,5 @@ struct SettingsMenu: View {
             .foregroundStyle(Lun.muted)
             .frame(width: 30, height: 30)
             .background(Lun.fill, in: Circle())
-    }
-}
-
-extension CauseKind {
-    var symbol: String {
-        switch self {
-        case .build: "hammer"
-        case .languageServer: "curlybraces"
-        case .agent: "sparkle"
-        case .app: "app"
-        case .system: "gearshape"
-        case .other: "terminal"
-        }
     }
 }

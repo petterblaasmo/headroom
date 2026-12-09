@@ -20,7 +20,7 @@ extension AppModel {
     }
 
     /// Reads today's moments from the history off the main thread.
-    func refreshMoments() {
+    public func refreshMoments() {
         guard recordsHistory, let history else { return }
         let since = Calendar.current.startOfDay(for: Date())
         Task.detached(priority: .utility) { [self] in

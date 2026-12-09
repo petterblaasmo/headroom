@@ -7,20 +7,10 @@ extension String {
     var abbreviatingWithTildeInPath: String { (self as NSString).abbreviatingWithTildeInPath }
 }
 
-public struct HistoryPoint: Identifiable, Sendable {
-    public var date: Date
-    public var value: Double
-    public var id: Date { date }
-}
-
 @MainActor
 @Observable
 public final class AppModel {
     public private(set) var snapshot: Snapshot?
-    public private(set) var memoryHistory: [HistoryPoint] = []
-    public private(set) var swapHistory: [HistoryPoint] = []
-    public private(set) var cpuHistory: [HistoryPoint] = []
-    public private(set) var diskHistory: [HistoryPoint] = []
     /// Causes this app froze with SIGSTOP. Resumed on quit so nothing is left frozen by accident.
     public private(set) var paused: [String: [Int32]] = [:]
     public var notice: String?
@@ -44,7 +34,7 @@ public final class AppModel {
     public private(set) var gateState = BuildGate.State()
     public private(set) var hookInstalled = false
 
-    public enum Page: Sendable { case overview, disk, ask, why }
+    public enum Page: Sendable { case overview, disk, ask }
     public var page = Page.overview
     // Disk janitor state; the logic is in AppModel+Disk.swift.
     public internal(set) var diskReport = DiskReport.load()
@@ -142,10 +132,6 @@ public final class AppModel {
     func apply(_ next: Snapshot) {
         snapshot = next
         let s = next.system
-        append(&memoryHistory, s.memoryUsedFraction, at: s.timestamp)
-        append(&swapHistory, s.swapPerSec, at: s.timestamp)
-        append(&cpuHistory, s.cpuUser + s.cpuSystem, at: s.timestamp)
-        append(&diskHistory, s.diskReadPerSec + s.diskWritePerSec, at: s.timestamp)
         if settings.gateEnabled { gateState = BuildGate.readState() }
         systemHistory.append(s)
         if systemHistory.count > historyLength { systemHistory.removeFirst(systemHistory.count - historyLength) }
@@ -230,11 +216,6 @@ public final class AppModel {
             diagnosisActions = diagnosis.validated(against: snapshot)
             diagnosisTargets = diagnosis.targets(in: snapshot)
         }
-    }
-
-    private func append(_ series: inout [HistoryPoint], _ value: Double, at date: Date) {
-        series.append(HistoryPoint(date: date, value: value))
-        if series.count > historyLength { series.removeFirst(series.count - historyLength) }
     }
 
     public func isPaused(_ cause: Cause) -> Bool { paused[cause.id] != nil }

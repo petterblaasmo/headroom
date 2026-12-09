@@ -46,7 +46,33 @@ public enum Demo {
         return Snapshot(system: system, causes: causes, findings: findings, topProcesses: [page])
     }
 
-    /// Plausible recent history so the sparklines have a shape.
+    /// The same Mac an hour later: one app open, memory to spare.
+    public static func calmSnapshot(at date: Date = Date()) -> Snapshot {
+        var snapshot = snapshot(at: date)
+        snapshot.system.pressure = .normal
+        snapshot.system.usedMemory = 14 * gb
+        snapshot.system.swapUsed = 3 * gb
+        snapshot.system.swapInPerSec = 0
+        snapshot.system.swapOutPerSec = 0
+        snapshot.system.cpuUser = 0.12
+        snapshot.system.cpuSystem = 0.05
+        snapshot.causes = snapshot.causes.filter { $0.kind != .build }
+        snapshot.findings = Detectors.findings(system: snapshot.system, causes: snapshot.causes, processes: [])
+        return snapshot
+    }
+
+    /// Two slowdowns earlier today.
+    public static func moments(now: Date = Date()) -> [SlowMoment] {
+        [
+            SlowMoment(start: now.addingTimeInterval(-5 * 3_600), end: now.addingTimeInterval(-5 * 3_600 + 6 * 60), ongoing: false,
+                       cause: "Figma holds 7.6 GB", reason: "A 7.6 GB Figma file pushed memory into swap"),
+            SlowMoment(start: now.addingTimeInterval(-100 * 60), end: now.addingTimeInterval(-72 * 60), ongoing: false,
+                       cause: "4 builds running at once",
+                       reason: "Four Swift builds of my-app filled memory and swapped at 400 MB/s"),
+        ]
+    }
+
+    /// Plausible recent history, a minute of it slow.
     public static func history(count: Int = 60, end: Date = Date()) -> [(Date, SystemStats)] {
         (0..<count).map { index in
             let date = end.addingTimeInterval(Double(index - count) * 3)
@@ -146,16 +172,22 @@ extension Demo {
 }
 
 extension AppModel {
-    /// Loads the demo snapshot instead of measuring the real machine.
-    public func loadDemo() {
+    /// Loads the demo snapshot instead of measuring the real machine: slowing down, or `calm` an hour later.
+    public func loadDemo(calm: Bool = false) {
         recordsHistory = false
-        for (_, stats) in Demo.history() {
-            var snapshot = Demo.snapshot(at: stats.timestamp)
-            snapshot.system = stats
-            apply(snapshot)
+        moments = Demo.moments()
+        if calm {
+            apply(Demo.calmSnapshot())
+        } else {
+            for (_, stats) in Demo.history() {
+                var snapshot = Demo.snapshot(at: stats.timestamp)
+                snapshot.system = stats
+                apply(snapshot)
+            }
+            apply(Demo.snapshot())
+            slowSince = Date().addingTimeInterval(-4 * 60)
+            setDiagnosis(Demo.diagnosis)
         }
-        apply(Demo.snapshot())
-        setDiagnosis(Demo.diagnosis)
         setDemoGate()
         let report = Demo.diskReport()
         let advice = Demo.cleanupAdvice(for: report)

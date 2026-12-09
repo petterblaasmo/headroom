@@ -7,9 +7,9 @@ enum Entry {
     @MainActor static func main() {
         let arguments = CommandLine.arguments
         if let index = arguments.firstIndex(of: "--render"), index + 1 < arguments.count {
-            let page: AppModel.Page = arguments.contains("disk") ? .disk : arguments.contains("ask") ? .ask : arguments.contains("why") ? .why : .overview
+            let page: AppModel.Page = arguments.contains("disk") ? .disk : arguments.contains("ask") ? .ask : .overview
             Renderer.run(output: arguments[index + 1], dark: arguments.contains("--dark"), demo: arguments.contains("--demo"),
-                         page: page)
+                         calm: arguments.contains("--calm"), page: page)
             return
         }
         HeadroomApp.main()
@@ -23,7 +23,7 @@ struct HeadroomApp: App {
         MenuBarExtra {
             PopoverView(model: delegate.model)
         } label: {
-            MenuBarLabel(snapshot: delegate.model.snapshot)
+            MenuBarLabel(snapshot: delegate.model.snapshot, slow: delegate.model.slowSince != nil)
         }
         .menuBarExtraStyle(.window)
     }
