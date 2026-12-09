@@ -17,11 +17,13 @@ public struct PopoverView: View {
         VStack(alignment: .leading, spacing: 14) {
             if let snapshot = model.snapshot {
                 StatusHeader(snapshot: snapshot)
+                AICard(model: model)
                 MetricGrid(model: model, system: snapshot.system)
                 if !snapshot.findings.isEmpty {
                     Section(title: "What's wrong") {
                         ForEach(Array(snapshot.findings.enumerated()), id: \.element.id) { index, finding in
-                            FindingRow(finding: finding, model: model, expanded: index < 3)
+                            // Claude's card already explains and offers actions; keep the rule list short then.
+                            FindingRow(finding: finding, model: model, expanded: model.diagnosis == nil && index < 3)
                         }
                     }
                 }
@@ -42,11 +44,13 @@ public struct PopoverView: View {
             }
             if showsFooter {
                 Divider()
-                Footer()
+                Footer(model: model)
             }
         }
         .padding(16)
         .frame(width: 420)
+        // The copy is English; keep dates and numbers from switching to the system language.
+        .environment(\.locale, Locale(identifier: "en_US"))
     }
 }
 
@@ -86,6 +90,85 @@ struct StatusHeader: View {
         if !top.isEmpty { return top.joined(separator: " · ") }
         let s = snapshot.system
         return "\(Format.bytes(s.physicalMemory - min(s.usedMemory, s.physicalMemory))) memory free · \(Format.bytes(s.diskFree)) disk free"
+    }
+}
+
+// MARK: - Claude
+
+struct AICard: View {
+    let model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles")
+                    .foregroundStyle(.purple)
+                Text("Claude")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                if let date = model.diagnosis?.generatedAt {
+                    Text("· \(date, format: .relative(presentation: .named))")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+                Spacer()
+                if model.isDiagnosing {
+                    ProgressView().controlSize(.small)
+                    Text("Asking Claude…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Button(model.diagnosis == nil ? "Explain" : "Ask again") {
+                        Task { await model.explain() }
+                    }
+                    .buttonStyle(PillButtonStyle())
+                }
+            }
+            if let diagnosis = model.diagnosis {
+                Text(diagnosis.headline)
+                    .font(.callout.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(diagnosis.explanation)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !model.diagnosisActions.isEmpty {
+                    FlowButtons(actions: model.diagnosisActions, model: model)
+                }
+                if !diagnosis.prevention.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Next time")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        ForEach(diagnosis.prevention, id: \.self) { tip in
+                            Label {
+                                Text(tip).fixedSize(horizontal: false, vertical: true)
+                            } icon: {
+                                Image(systemName: "arrow.turn.down.right")
+                            }
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+            } else if !model.isDiagnosing {
+                Text("Ask Claude to read these numbers and say what's wrong and what to do.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let error = model.diagnosisError {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            LinearGradient(colors: [.purple.opacity(0.12), .blue.opacity(0.06)], startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
     }
 }
 
@@ -322,22 +405,31 @@ struct CauseIcon: View {
 }
 
 struct Footer: View {
+    @Bindable var model: AppModel
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @Environment(\.isSnapshotRender) private var rendering
 
     var body: some View {
         HStack(spacing: 14) {
-            if !rendering {
-                Toggle("Open at login", isOn: $launchAtLogin)
-                    .toggleStyle(.checkbox)
-                    .font(.caption)
-                    .onChange(of: launchAtLogin) { _, enabled in
-                        do {
-                            if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-                        } catch {
-                            launchAtLogin = SMAppService.mainApp.status == .enabled
-                        }
+            if rendering {
+                Image(systemName: "gearshape").foregroundStyle(.secondary)
+            } else {
+                Menu {
+                    Toggle("Explain Automatically When Critical", isOn: $model.autoExplain)
+                    Toggle("Open at Login", isOn: $launchAtLogin)
+                } label: {
+                    Image(systemName: "gearshape")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .onChange(of: launchAtLogin) { _, enabled in
+                    do {
+                        if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+                    } catch {
+                        launchAtLogin = SMAppService.mainApp.status == .enabled
                     }
+                }
             }
             Spacer()
             Button("Activity Monitor") {

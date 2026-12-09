@@ -65,6 +65,29 @@ public enum Demo {
     }
 }
 
+extension Demo {
+    public static let diagnosis = Diagnosis(
+        headline: "Three agent builds plus an index build are filling RAM and swapping",
+        explanation: "Four Swift builds for my-app use 17 GB together on a 24 GB Mac, so macOS compresses memory and swaps "
+            + "400 MB/s to disk, with 60% of the CPU spent moving pages. Pausing two builds frees enough memory for the "
+            + "others to finish. Mail has a separate problem: one page has been spinning for two days.",
+        actions: [
+            DiagnosisAction(kind: "pause", causeID: "build:300", pid: 0, label: "Pause fix/login-redirect",
+                            why: "Youngest full build; resume it after the others finish."),
+            DiagnosisAction(kind: "pause", causeID: "build:400", pid: 0, label: "Pause indexing",
+                            why: "Index builds can wait."),
+            DiagnosisAction(kind: "killProcess", causeID: "app:/System/Applications/Mail.app", pid: 901,
+                            label: "Kill stuck Mail page", why: "It has used 34 hours of CPU."),
+        ],
+        prevention: [
+            "Let Headroom's build gate allow 2 builds at a time.",
+            "Remove .build folders in finished worktrees (about 60 GB).",
+        ],
+        generatedAt: Date().addingTimeInterval(-40),
+        backend: "demo"
+    )
+}
+
 extension AppModel {
     /// Loads the demo snapshot instead of measuring the real machine.
     public func loadDemo() {
@@ -74,5 +97,6 @@ extension AppModel {
             apply(snapshot)
         }
         apply(Demo.snapshot())
+        setDiagnosis(Demo.diagnosis)
     }
 }

@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import HeadroomCore
 import Observation
+import UserNotifications
 
 public struct HistoryPoint: Identifiable, Sendable {
     public var date: Date
@@ -21,11 +22,26 @@ public final class AppModel {
     public private(set) var paused: [String: [Int32]] = [:]
     public var notice: String?
 
+    public private(set) var diagnosis: Diagnosis?
+    public private(set) var diagnosisActions: [SuggestedAction] = []
+    public private(set) var isDiagnosing = false
+    public private(set) var diagnosisError: String?
+    /// Ask Claude on its own when things turn critical, at most every few minutes.
+    public var autoExplain: Bool {
+        didSet { UserDefaults.standard.set(autoExplain, forKey: "autoExplain") }
+    }
+
     private let monitor = Monitor()
     private var loop: Task<Void, Never>?
     private let historyLength = 200
+    private var systemHistory: [SystemStats] = []
+    private var lastAutoExplain: Date?
+    private var lastAutoFindings: Set<String> = []
+    private let isBundled = Bundle.main.bundleIdentifier != nil
 
-    public init() {}
+    public init() {
+        autoExplain = UserDefaults.standard.object(forKey: "autoExplain") as? Bool ?? true
+    }
 
     public func start(interval: Duration = .seconds(3)) {
         guard loop == nil else { return }
@@ -54,8 +70,68 @@ public final class AppModel {
         append(&swapHistory, s.swapPerSec, at: s.timestamp)
         append(&cpuHistory, s.cpuUser + s.cpuSystem, at: s.timestamp)
         append(&diskHistory, s.diskReadPerSec + s.diskWritePerSec, at: s.timestamp)
+        systemHistory.append(s)
+        if systemHistory.count > historyLength { systemHistory.removeFirst(systemHistory.count - historyLength) }
         // Forget pauses for processes that are gone.
         paused = paused.filter { _, pids in pids.contains(where: ProcessControl.isAlive) }
+        if let diagnosis { diagnosisActions = diagnosis.validated(against: next) }
+        considerAutoExplain(next)
+    }
+
+    // MARK: Claude
+
+    public func explain(automatic: Bool = false) async {
+        guard let snapshot, !isDiagnosing else { return }
+        guard let backend = DiagnosisService.backend() else {
+            diagnosisError = DiagnosisError.noBackend.localizedDescription
+            return
+        }
+        isDiagnosing = true
+        diagnosisError = nil
+        defer { isDiagnosing = false }
+        let settings = DiagnosisSettings()
+        do {
+            let result = try await DiagnosisService.diagnose(
+                snapshot: snapshot, trend: TrendSummary(Array(systemHistory.suffix(100))), paused: Set(paused.keys),
+                effort: automatic ? settings.autoEffort : settings.manualEffort, backend: backend)
+            diagnosis = result
+            diagnosisActions = result.validated(against: self.snapshot ?? snapshot)
+            if automatic { notify(result) }
+        } catch {
+            diagnosisError = error.localizedDescription
+        }
+    }
+
+    private func considerAutoExplain(_ snapshot: Snapshot) {
+        guard autoExplain, isBundled, snapshot.severity == .critical, !isDiagnosing else { return }
+        let findings = Set(snapshot.findings.filter { $0.severity >= .warning }.map(\.id))
+        let now = Date()
+        if let last = lastAutoExplain {
+            let elapsed = now.timeIntervalSince(last)
+            // Re-ask after 15 minutes, or after 3 if the problem itself changed.
+            guard elapsed > 900 || (elapsed > 180 && findings != lastAutoFindings) else { return }
+        }
+        lastAutoExplain = now
+        lastAutoFindings = findings
+        Task { await explain(automatic: true) }
+    }
+
+    private func notify(_ diagnosis: Diagnosis) {
+        guard isBundled else { return }
+        let content = UNMutableNotificationContent()
+        content.title = diagnosis.headline
+        content.body = diagnosis.explanation
+        Task {
+            let center = UNUserNotificationCenter.current()
+            guard (try? await center.requestAuthorization(options: [.alert])) == true else { return }
+            try? await center.add(UNNotificationRequest(identifier: "diagnosis", content: content, trigger: nil))
+        }
+    }
+
+    /// For screenshots and previews.
+    func setDiagnosis(_ diagnosis: Diagnosis) {
+        self.diagnosis = diagnosis
+        if let snapshot { diagnosisActions = diagnosis.validated(against: snapshot) }
     }
 
     private func append(_ series: inout [HistoryPoint], _ value: Double, at date: Date) {
