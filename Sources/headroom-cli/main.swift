@@ -140,12 +140,14 @@ func gate() async {
         case .admit:
             // Only when the gate itself made it wait; a slow sample is not worth telling the agent about.
             if waited > 5, !reason.isEmpty {
+                recordHold(ticket, started: started, waited: waited)
                 hookOutput(["additionalContext": "Headroom held this build for \(Format.duration(waited)) because \(reason). It ran once a slot was free."])
             }
             exit(0)
         case let .wait(why):
             reason = why
             if waited >= Double(settings.maxWaitSeconds) {
+                recordHold(ticket, started: started, waited: waited)
                 hookOutput([
                     "permissionDecision": "deny",
                     "permissionDecisionReason": "Headroom's build gate held this build for \(Format.duration(waited)): \(why). "
@@ -157,6 +159,12 @@ func gate() async {
             try? await Task.sleep(for: .seconds(4))
         }
     }
+}
+
+/// Writes the wait into the day's record, for the menu's tally. Best effort: the gate never fails over it.
+func recordHold(_ ticket: BuildGate.Ticket, started: Date, waited: TimeInterval) {
+    let folder = (ticket.cwd as NSString).lastPathComponent
+    History()?.record(HistoryEvent(at: started, kind: .hold, subject: folder, seconds: waited))
 }
 
 func hookOutput(_ fields: [String: String]) {
