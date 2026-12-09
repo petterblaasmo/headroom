@@ -58,6 +58,12 @@ extension Diagnosis {
         "description":"Concrete changes that stop this from happening again."}}}
     """
 
+    /// The causes this diagnosis acts on that exist in `snapshot`. Once one of them quits, ends or finishes,
+    /// the diagnosis describes a Mac that is gone.
+    public func targets(in snapshot: Snapshot) -> Set<String> {
+        Set(validated(against: snapshot).compactMap(\.causeID))
+    }
+
     /// Keeps only actions that point at something real and safe in `snapshot`.
     public func validated(against snapshot: Snapshot) -> [SuggestedAction] {
         let hosts = Set(snapshot.agentHostIDs)

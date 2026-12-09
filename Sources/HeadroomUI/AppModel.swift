@@ -72,6 +72,8 @@ public final class AppModel {
     private var systemHistory: [SystemStats] = []
     private var lastAutoExplain: Date?
     private var lastAutoFindings: Set<String> = []
+    /// What Claude's diagnosis acts on; it is dropped once one of these is gone.
+    private var diagnosisTargets: Set<String> = []
     let isBundled = Bundle.main.bundleIdentifier != nil
 
     public init() {
@@ -139,7 +141,16 @@ public final class AppModel {
         if systemHistory.count > historyLength { systemHistory.removeFirst(systemHistory.count - historyLength) }
         // Forget pauses for processes that are gone.
         paused = paused.filter { _, pids in pids.contains(where: ProcessControl.isAlive) }
-        if let diagnosis { diagnosisActions = diagnosis.validated(against: next) }
+        if let diagnosis {
+            // Quitting or ending something Claude pointed at changes the picture, so its headline no longer holds.
+            if diagnosisTargets.allSatisfy({ next.cause($0) != nil }) {
+                diagnosisActions = diagnosis.validated(against: next)
+            } else {
+                self.diagnosis = nil
+                diagnosisActions = []
+                diagnosisTargets = []
+            }
+        }
         considerAutoExplain(next)
         considerDiskScan(next)
         recordMinute(next)
@@ -163,6 +174,7 @@ public final class AppModel {
                 disk: diskReport, effort: automatic ? settings.autoEffort : settings.manualEffort, backend: backend)
             diagnosis = result
             diagnosisActions = result.validated(against: self.snapshot ?? snapshot)
+            diagnosisTargets = result.targets(in: self.snapshot ?? snapshot)
             if automatic { notify(result) }
         } catch {
             diagnosisError = error.localizedDescription
@@ -207,7 +219,10 @@ public final class AppModel {
     /// For screenshots and previews.
     func setDiagnosis(_ diagnosis: Diagnosis) {
         self.diagnosis = diagnosis
-        if let snapshot { diagnosisActions = diagnosis.validated(against: snapshot) }
+        if let snapshot {
+            diagnosisActions = diagnosis.validated(against: snapshot)
+            diagnosisTargets = diagnosis.targets(in: snapshot)
+        }
     }
 
     private func append(_ series: inout [HistoryPoint], _ value: Double, at date: Date) {
