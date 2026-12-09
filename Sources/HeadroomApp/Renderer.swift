@@ -2,7 +2,7 @@ import AppKit
 import HeadroomUI
 import SwiftUI
 
-/// Renders the popover to a PNG without opening a window: `HeadroomApp --render out.png [--dark] [--demo] [--page disk]`.
+/// Renders the popover to a PNG without opening a window: `HeadroomApp --render out.png [--dark] [--demo] [--page disk|ask]`.
 /// `--demo` uses made-up data so screenshots never show real process or branch names.
 /// Used for screenshots in PRs and to check the layout.
 @MainActor
