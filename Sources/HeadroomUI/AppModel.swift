@@ -52,7 +52,7 @@ public final class AppModel {
     public private(set) var gateState = BuildGate.State()
     public private(set) var hookInstalled = false
 
-    public enum Page: Sendable { case overview, disk, ask }
+    public enum Page: Sendable { case overview, activity, disk, ask }
     public var page = Page.overview
     // Disk janitor state; the logic is in AppModel+Disk.swift.
     public internal(set) var diskReport = DiskReport.load()
@@ -88,6 +88,8 @@ public final class AppModel {
     public internal(set) var moments: [SlowMoment] = []
     /// What Headroom did today: builds held, pauses, disk freed.
     public internal(set) var tally = DayTally()
+    /// Everything Headroom did today and yesterday, oldest first.
+    public internal(set) var activity: [HistoryEvent] = []
     @ObservationIgnored var recent: [Snapshot] = []
     @ObservationIgnored var notificationAction: SuggestedAction?
     @ObservationIgnored var notifiedSlowdown: Date?

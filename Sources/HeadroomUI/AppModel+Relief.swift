@@ -61,7 +61,7 @@ extension AppModel {
     private func record(_ hold: Relief.Hold, until now: Date, wait: Bool = false) {
         guard recordsHistory, let history else { return }
         let event = HistoryEvent(at: hold.since, kind: .pause, subject: hold.title,
-                                 seconds: now.timeIntervalSince(hold.since), bytes: hold.bytes)
+                                 seconds: now.timeIntervalSince(hold.since), bytes: hold.bytes, note: "memory was short")
         if wait {
             history.record(event)
         } else {

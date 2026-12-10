@@ -239,6 +239,7 @@ extension AppModel {
         recordsHistory = false
         moments = Demo.moments()
         tally = Demo.tally
+        activity = Demo.activity()
         if calm {
             apply(Demo.calmSnapshot())
         } else {
@@ -266,5 +267,23 @@ extension AppModel {
                 + "up to 400 MB/s and spent 60% of the CPU moving pages. It eased at 14:21 when feat/search finished. "
                 + "With the build gate at 2 slots, two of them would have waited instead.",
             followUps: ["Has this happened before this week?", "Which branch builds the most?"]))]
+    }
+}
+
+extension Demo {
+    /// A day and a half of what Headroom did.
+    static func activity() -> [HistoryEvent] {
+        let now = Date()
+        func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
+        return [
+            HistoryEvent(at: ago(26 * 60), kind: .freed, subject: "12 finished worktrees, 9 build folders", bytes: 21 * gb),
+            HistoryEvent(at: ago(25 * 60), kind: .hold, subject: "website · fix/tabs", seconds: 95, note: "2 of 2 build slots are in use"),
+            HistoryEvent(at: ago(310), kind: .hold, subject: "my-app · feat/export", seconds: 200, note: "2 of 2 build slots are in use"),
+            HistoryEvent(at: ago(302), kind: .pause, subject: "my-app · feat/search", seconds: 180, bytes: 8 * gb, note: "memory was short"),
+            HistoryEvent(at: ago(95), kind: .hold, subject: "my-app · fix/login-redirect", seconds: 480,
+                         note: "2 of 2 build slots are in use, then told to try again"),
+            HistoryEvent(at: ago(40), kind: .hold, subject: "website · main", seconds: 64, note: "let through by you"),
+            HistoryEvent(at: ago(12), kind: .pause, subject: "my-app · feat/offline-sync", seconds: 75, bytes: 5 * gb, note: "memory was short"),
+        ]
     }
 }

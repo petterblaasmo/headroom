@@ -92,13 +92,31 @@ public struct HistoryEvent: Sendable, Equatable {
     public var subject: String
     public var seconds: TimeInterval
     public var bytes: UInt64
+    /// Why, or how it ended: "2 of 2 build slots are in use", "let through by you".
+    public var note: String
 
-    public init(at: Date, kind: Kind, subject: String, seconds: TimeInterval = 0, bytes: UInt64 = 0) {
+    public init(at: Date, kind: Kind, subject: String, seconds: TimeInterval = 0, bytes: UInt64 = 0, note: String = "") {
         self.at = at
         self.kind = kind
         self.subject = subject
         self.seconds = seconds
         self.bytes = bytes
+        self.note = note
+    }
+
+    /// Who it was done to, for the head of a row. Removing files is done to the disk.
+    public var who: String { kind == .freed ? "Disk" : subject }
+
+    /// What was done and why, in one line: "Build waited 8 min · 2 of 2 build slots are in use".
+    public var what: String {
+        let done: String
+        switch kind {
+        case .hold: done = "Build waited \(Format.duration(seconds))"
+        case .pause: done = "Paused for \(Format.duration(seconds))" + (bytes > 0 ? ", held \(Format.bytes(bytes))" : "")
+        case .freed: done = "Freed \(Format.bytes(bytes))"
+        }
+        let why = kind == .freed ? subject : note
+        return why.isEmpty ? done : "\(done) · \(why)"
     }
 }
 
@@ -172,6 +190,8 @@ public final class History: @unchecked Sendable {
             id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, kind TEXT, subject TEXT, seconds REAL, bytes INTEGER
         )
         """)
+        // Added later; on a table that has it already this fails and changes nothing.
+        execute("ALTER TABLE events ADD COLUMN note TEXT")
     }
 
     deinit { sqlite3_close(db) }
@@ -265,7 +285,7 @@ public final class History: @unchecked Sendable {
     public func record(_ event: HistoryEvent) {
         lock.withLock {
             var statement: OpaquePointer?
-            let sql = "INSERT INTO events (at, kind, subject, seconds, bytes) VALUES (?,?,?,?,?)"
+            let sql = "INSERT INTO events (at, kind, subject, seconds, bytes, note) VALUES (?,?,?,?,?,?)"
             guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return }
             defer { sqlite3_finalize(statement) }
             let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
@@ -274,6 +294,7 @@ public final class History: @unchecked Sendable {
             sqlite3_bind_text(statement, 3, event.subject, -1, transient)
             sqlite3_bind_double(statement, 4, event.seconds)
             sqlite3_bind_int64(statement, 5, Int64(clamping: event.bytes))
+            sqlite3_bind_text(statement, 6, event.note, -1, transient)
             sqlite3_step(statement)
         }
     }
@@ -281,7 +302,7 @@ public final class History: @unchecked Sendable {
     public func events(since: Date) -> [HistoryEvent] {
         lock.withLock {
             var statement: OpaquePointer?
-            let sql = "SELECT at, kind, subject, seconds, bytes FROM events WHERE at >= ? ORDER BY at, id"
+            let sql = "SELECT at, kind, subject, seconds, bytes, note FROM events WHERE at >= ? ORDER BY at, id"
             guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return [] }
             defer { sqlite3_finalize(statement) }
             sqlite3_bind_int64(statement, 1, Int64(since.timeIntervalSince1970))
@@ -291,7 +312,8 @@ public final class History: @unchecked Sendable {
                 events.append(HistoryEvent(
                     at: Date(timeIntervalSince1970: Double(sqlite3_column_int64(statement, 0))), kind: kind,
                     subject: sqlite3_column_text(statement, 2).map { String(cString: $0) } ?? "",
-                    seconds: sqlite3_column_double(statement, 3), bytes: UInt64(max(0, sqlite3_column_int64(statement, 4)))))
+                    seconds: sqlite3_column_double(statement, 3), bytes: UInt64(max(0, sqlite3_column_int64(statement, 4))),
+                    note: sqlite3_column_text(statement, 5).map { String(cString: $0) } ?? ""))
             }
             return events
         }

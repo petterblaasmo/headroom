@@ -27,7 +27,11 @@ public struct PopoverView: View {
             case .ask:
                 AskView(model: model)
             case .overview:
+                Tabs(model: model)
                 overview
+            case .activity:
+                Tabs(model: model)
+                ActivityView(model: model)
             }
         }
         .padding(Lun.space2)
@@ -90,7 +94,10 @@ public struct PopoverView: View {
             VStack(alignment: .leading, spacing: Lun.space4) {
                 Hero(model: model, snapshot: snapshot)
                 // While it is making room the menu is about that; what the day added up to waits for calm.
-                if !strained, !model.tally.isEmpty { TallyCard(tally: model.tally) }
+                if !strained, !model.tally.isEmpty {
+                    Button { model.page = .activity } label: { TallyCard(tally: model.tally) }
+                        .buttonStyle(.plain)
+                }
             }
             QueueCard(model: model, running: snapshot.builds.count)
             VStack(alignment: .leading, spacing: Lun.space2) {
@@ -124,6 +131,128 @@ public struct PopoverView: View {
                 AskField(model: model)
                 if showsFooter { SettingsMenu(model: model) }
             }
+        }
+    }
+}
+
+// MARK: - Tabs
+
+/// The menu's pages, side by side at the top: what is going on now, and what Headroom did about it.
+struct Tabs: View {
+    @Bindable var model: AppModel
+
+    static let all: [(page: AppModel.Page, name: String)] = [(.overview, "Now"), (.activity, "Activity")]
+
+    var body: some View {
+        HStack(spacing: Lun.space1) {
+            ForEach(Self.all, id: \.name) { tab in
+                let chosen = model.page == tab.page
+                Button(tab.name) { model.page = tab.page }
+                    .buttonStyle(.plain)
+                    .font(Lun.calloutLabel)
+                    .foregroundStyle(chosen ? Lun.ink : Lun.muted)
+                    .padding(.horizontal, 10)
+                    .frame(height: 24)
+                    .background(chosen ? Lun.wash : .clear, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            Spacer()
+        }
+        .padding(.horizontal, Lun.space2)
+        .padding(.top, Lun.space1)
+    }
+}
+
+// MARK: - Activity
+
+/// Everything Headroom did by itself today and yesterday, newest first: what, to whom, for how long and why.
+struct ActivityView: View {
+    let model: AppModel
+    @Environment(\.isSnapshotRender) private var rendering
+
+    private static let time: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    private struct Entry: Identifiable {
+        let id: Int
+        let event: HistoryEvent
+    }
+
+    private struct Day: Identifiable {
+        let id: String
+        let entries: [Entry]
+    }
+
+    var body: some View {
+        let today = Calendar.current.startOfDay(for: Date())
+        let entries = Array(model.activity.enumerated().map { Entry(id: $0.offset, event: $0.element) }.reversed())
+        let days = [Day(id: "Today", entries: entries.filter { $0.event.at >= today }),
+                    Day(id: "Yesterday", entries: entries.filter { $0.event.at < today })].filter { !$0.entries.isEmpty }
+        VStack(alignment: .leading, spacing: Lun.space4) {
+            VStack(alignment: .leading, spacing: Lun.space1) {
+                Text(headline(entries.filter { $0.event.at >= today }.count))
+                    .lunTitle()
+                Text("Everything Headroom did by itself, and why.")
+                    .font(Lun.callout)
+                    .foregroundStyle(Lun.muted)
+            }
+            .padding(.horizontal, Lun.space4)
+            BoundedScroll(maxHeight: 440) {
+                VStack(alignment: .leading, spacing: Lun.space4) {
+                    ForEach(days) { day in
+                        VStack(alignment: .leading, spacing: Lun.space2) {
+                            GroupLabel(day.id)
+                            RowGroup(data: Array(day.entries.prefix(rendering ? 4 : 200))) { entry in row(entry.event) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// "Stepped in 20 times today".
+    private func headline(_ today: Int) -> String {
+        switch today {
+        case 0: return "Nothing today"
+        case 1: return "Stepped in once today"
+        case 2: return "Stepped in twice today"
+        default: return "Stepped in \(today) times today"
+        }
+    }
+
+    private func row(_ event: HistoryEvent) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Lun.space3) {
+            Image(systemName: symbol(event.kind))
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Lun.muted)
+                .frame(width: 14)
+            VStack(alignment: .leading, spacing: Lun.space1) {
+                HStack(alignment: .firstTextBaseline) {
+                    FadingLine(text: event.who)
+                    Spacer(minLength: Lun.space2)
+                    Text(Self.time.string(from: event.at))
+                        .font(Lun.subheadline)
+                        .foregroundStyle(Lun.muted)
+                        .monospacedDigit()
+                }
+                Text(event.what)
+                    .font(Lun.callout)
+                    .foregroundStyle(Lun.muted)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .lunRow()
+    }
+
+    private func symbol(_ kind: HistoryEvent.Kind) -> String {
+        switch kind {
+        case .hold: "hourglass"
+        case .pause: "pause.fill"
+        case .freed: "trash"
         }
     }
 }
