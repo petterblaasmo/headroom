@@ -4,7 +4,7 @@ import Testing
 
 @Test(arguments: [
     "swift build", "swift build -c release --product Search", "cd ~/w/t3-1 && swift test --filter X",
-    "./build.sh", "bash scripts/build.sh release", "xcodebuild -scheme Lun build", "pnpm build", "npm run build",
+    "./build.sh", "bash scripts/build.sh release", "xcodebuild -scheme Acme build", "pnpm build", "npm run build",
     "CI=1 swift build", "time swift build -j 8", "cargo test", "npx next build",
 ])
 func recognisesHeavyBuilds(_ command: String) {

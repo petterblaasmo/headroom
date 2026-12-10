@@ -1,4 +1,5 @@
 import AppKit
+import HeadroomCore
 import HeadroomUI
 import SwiftUI
 
@@ -8,10 +9,13 @@ enum Entry {
         let arguments = CommandLine.arguments
         if let index = arguments.firstIndex(of: "--render"), index + 1 < arguments.count {
             let page: AppModel.Page = arguments.contains("disk") ? .disk : arguments.contains("ask") ? .ask
-                : arguments.contains("activity") ? .activity : arguments.contains("rules") ? .rules : .overview
+                : arguments.contains("activity") ? .activity : arguments.contains("rules") ? .rules
+                : arguments.contains("processes") ? .processes : arguments.contains("system") ? .system : .overview
+            let filter = arguments.firstIndex(of: "--filter").flatMap { $0 + 1 < arguments.count ? RunningFilter(rawValue: arguments[$0 + 1]) : nil }
             Renderer.run(output: arguments[index + 1], dark: arguments.contains("--dark"), demo: arguments.contains("--demo"),
                          calm: arguments.contains("--calm"), paused: arguments.contains("--paused"), page: page,
-                         confirmDaily: arguments.contains("--confirm-daily"))
+                         confirmDaily: arguments.contains("--confirm-daily"), filter: filter ?? .all,
+                         open: arguments.contains("--open"), byCPU: arguments.contains("--by-cpu"))
             return
         }
         HeadroomApp.main()

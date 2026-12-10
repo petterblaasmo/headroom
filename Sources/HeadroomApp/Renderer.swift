@@ -1,14 +1,16 @@
 import AppKit
+import HeadroomCore
 import HeadroomUI
 import SwiftUI
 
-/// Renders the popover to a PNG without opening a window: `HeadroomApp --render out.png [--dark] [--demo] [--calm|--paused] [--page disk|ask] [--confirm-daily]`.
+/// Renders the popover to a PNG without opening a window: `HeadroomApp --render out.png [--dark] [--demo] [--calm|--paused] [--page disk|ask|processes|activity|system|rules] [--filter agents|servers|apps|system] [--open] [--by-cpu] [--confirm-daily]`.
 /// `--demo` uses made-up data so screenshots never show real process or branch names.
 /// Used for screenshots in PRs and to check the layout.
 @MainActor
 enum Renderer {
     static func run(output: String, dark: Bool, demo: Bool, calm: Bool = false, paused: Bool = false,
-                    page: AppModel.Page = .overview, confirmDaily: Bool = false) {
+                    page: AppModel.Page = .overview, confirmDaily: Bool = false, filter: RunningFilter = .all,
+                    open: Bool = false, byCPU: Bool = false) {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -28,6 +30,10 @@ enum Renderer {
                 }
             }
             model.page = page
+            model.runningFilter = filter
+            model.runningSort = byCPU ? .cpu : .memory
+            // `--open` shows the first row's inside.
+            if open { model.openItem = model.snapshot?.running(filter, by: model.runningSort).first?.id }
             let view = PopoverView(model: model, showsFooter: true)
                 .background(Color(nsColor: .windowBackgroundColor))
                 .environment(\.colorScheme, dark ? .dark : .light)

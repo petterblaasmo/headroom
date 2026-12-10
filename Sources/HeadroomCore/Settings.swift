@@ -20,6 +20,15 @@ public struct HeadroomSettings: Codable, Sendable, Equatable {
     public var longestPauseSeconds: Int?
     /// Projects Headroom never holds in line and never pauses, by name: "my-app".
     public var exempt: [String]?
+    /// Whether Headroom ends dev servers nothing has used for a long while. Nil means no: ending is not
+    /// undone, so only the person turns it on.
+    public var autoEndServers: Bool?
+    /// How long a server must have gone unused before that, in seconds. Nil means two hours.
+    public var endServersAfterSeconds: Int?
+    /// Whether Headroom shuts down simulators nothing has been done in for a long while. Nil means no.
+    public var autoShutSimulators: Bool?
+    /// How long a simulator must have gone unused before that, in seconds. Nil means four hours.
+    public var shutSimulatorsAfterSeconds: Int?
 
     public init() {}
 
@@ -45,6 +54,10 @@ public struct HeadroomSettings: Codable, Sendable, Equatable {
 
     public var stepsIn: Bool { autoRelief ?? true }
     public var cleansUp: Bool { autoClean ?? false }
+    public var endsServers: Bool { autoEndServers ?? false }
+    public var endServersAfter: TimeInterval { TimeInterval(endServersAfterSeconds ?? 7_200) }
+    public var shutsSimulators: Bool { autoShutSimulators ?? false }
+    public var shutSimulatorsAfter: TimeInterval { TimeInterval(shutSimulatorsAfterSeconds ?? 14_400) }
     public var longestPause: TimeInterval { TimeInterval(longestPauseSeconds ?? 300) }
 
     public func leavesAlone(_ project: String) -> Bool { exempt?.contains(project) ?? false }
