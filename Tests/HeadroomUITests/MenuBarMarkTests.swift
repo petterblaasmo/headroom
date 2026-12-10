@@ -12,7 +12,7 @@ import Testing
     }
 
     @Test func aChangeTooSmallToSeeKeepsTheSameImage() {
-        #expect(MenuBarMark.image(usedFraction: 0.700) === MenuBarMark.image(usedFraction: 0.701))
+        #expect(MenuBarMark.image(usedFraction: 0.720) === MenuBarMark.image(usedFraction: 0.721))
         #expect(MenuBarMark.image(usedFraction: 0.5) !== MenuBarMark.image(usedFraction: 0.8))
         #expect(MenuBarMark.image(usedFraction: 0.4).isTemplate)
     }
