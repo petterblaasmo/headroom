@@ -15,7 +15,8 @@ enum Entry {
             Renderer.run(output: arguments[index + 1], dark: arguments.contains("--dark"), demo: arguments.contains("--demo"),
                          calm: arguments.contains("--calm"), paused: arguments.contains("--paused"), page: page,
                          confirmDaily: arguments.contains("--confirm-daily"), filter: filter ?? .all,
-                         open: arguments.contains("--open"), byCPU: arguments.contains("--by-cpu"))
+                         open: arguments.contains("--open"), byCPU: arguments.contains("--by-cpu"),
+                         update: arguments.contains("--update"))
             return
         }
         // Before the model reads its first preference.
@@ -40,6 +41,7 @@ struct HeadroomApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
+    private var updater: Updater?
     private var terminations: DispatchSourceSignal?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -53,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         source.resume()
         terminations = source
         model.start()
+        updater = Updater(model: model)
     }
 
     func applicationWillTerminate(_ notification: Notification) {

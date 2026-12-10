@@ -88,6 +88,8 @@ public struct HistoryEvent: Sendable, Equatable {
         case ended
         /// Shut down a simulator that held `bytes` and had gone unused for `seconds`.
         case shutDown
+        /// Replaced itself with version `subject`.
+        case updated
     }
 
     public var at: Date
@@ -109,7 +111,13 @@ public struct HistoryEvent: Sendable, Equatable {
     }
 
     /// Who it was done to, for the head of a row. Removing files is done to the disk.
-    public var who: String { kind == .freed ? "Disk" : subject }
+    public var who: String {
+        switch kind {
+        case .freed: "Disk"
+        case .updated: "Headroom"
+        case .pause, .hold, .ended, .shutDown: subject
+        }
+    }
 
     /// What was done and why, in one line: "Build waited 8 min · 2 of 2 build slots are in use".
     public var what: String {
@@ -120,6 +128,7 @@ public struct HistoryEvent: Sendable, Equatable {
         case .freed: done = "Freed \(Format.bytes(bytes))"
         case .ended: done = "Dev server ended" + (bytes > 0 ? ", held \(Format.bytes(bytes))" : "")
         case .shutDown: done = "Shut down" + (bytes > 0 ? ", held \(Format.bytes(bytes))" : "")
+        case .updated: done = "Updated to \(subject)"
         }
         let why = kind == .freed ? subject : note
         return why.isEmpty ? done : "\(done) · \(why)"
@@ -156,7 +165,7 @@ public struct DayTally: Sendable, Equatable {
                 pausedSeconds += event.seconds
             case .freed:
                 freedBytes += event.bytes
-            case .ended, .shutDown:
+            case .ended, .shutDown, .updated:
                 break
             }
         }

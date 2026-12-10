@@ -6,6 +6,8 @@
 #   ARCHS="arm64 x86_64"   build for both kinds of Mac (default: this Mac's)
 #   SIGN_IDENTITY="Developer ID Application: …"   sign for other Macs, with the hardened runtime
 #   JOBS=4                 compiler jobs
+#   FEED_URL=https://…     where the app looks for new versions, with FEED_KEY, the public key they are signed
+#                          for (release.sh sets both; without them the app never replaces itself)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -25,11 +27,30 @@ swift build -c release -j "$JOBS" ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"} --product 
 BIN="$(swift build -c release ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"} --show-bin-path)"
 
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN/HeadroomApp" "$APP/Contents/MacOS/HeadroomApp"
 cp "$BIN/headroom" "$APP/Contents/Helpers/headroom"
 # Compiled by scripts/icon.sh, so a build needs no newer Xcode than the code does.
 cp Resources/AppIcon.icns Resources/Assets.car "$APP/Contents/Resources/"
+
+# Sparkle installs new versions. Its XPC services are for sandboxed apps, and its headers for compiling.
+SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+ditto "$BIN/Sparkle.framework" "$SPARKLE"
+rm -rf "$SPARKLE"/{XPCServices,Headers,PrivateHeaders,Modules} "$SPARKLE"/Versions/B/{XPCServices,Headers,PrivateHeaders,Modules}
+cp .build/artifacts/sparkle/Sparkle/LICENSE "$APP/Contents/Resources/Sparkle-LICENSE.txt"
+install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/HeadroomApp" 2>/dev/null
+
+UPDATES=""
+if [[ -n "${FEED_URL:-}" ]]; then
+  # On from the start, fetched in the background, and only what is signed with the release key: the list of
+  # versions as well as the app itself.
+  UPDATES="<key>SUFeedURL</key><string>${FEED_URL}</string>
+  <key>SUPublicEDKey</key><string>${FEED_KEY:?FEED_URL needs FEED_KEY}</string>
+  <key>SUEnableAutomaticChecks</key><true/>
+  <key>SUAutomaticallyUpdate</key><true/>
+  <key>SUVerifyUpdateBeforeExtraction</key><true/>
+  <key>SURequireSignedFeed</key><true/>"
+fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -48,6 +69,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
+  ${UPDATES}
 </dict>
 </plist>
 PLIST
@@ -61,6 +83,10 @@ else
   # What Apple's notary service asks of everything executable: the hardened runtime and a timestamp.
   SIGN_FLAGS=(--options runtime --timestamp)
 fi
+# From the inside out: what is signed last seals the rest.
+for PART in Versions/B/Autoupdate Versions/B/Updater.app ""; do
+  codesign --force --sign "$IDENTITY" "${SIGN_FLAGS[@]}" "$SPARKLE/$PART"
+done
 codesign --force --sign "$IDENTITY" "${SIGN_FLAGS[@]}" --identifier com.petterblaasmo.headroom.cli "$APP/Contents/Helpers/headroom"
 codesign --force --sign "$IDENTITY" "${SIGN_FLAGS[@]}" "$APP"
 echo "Built $APP ($SHORT, build $BUILD)"

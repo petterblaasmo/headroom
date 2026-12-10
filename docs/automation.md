@@ -13,6 +13,7 @@ Headroom acts by the rules on its Rules page and no others. Each can be changed 
 | End servers nobody uses | off | after 30 min to 8 h (2 h) | `autoEndServers`, `endServersAfterSeconds` |
 | Shut down simulators nobody uses | off | after 1 h to 1 d (4 h) | `autoShutSimulators`, `shutSimulatorsAfterSeconds` |
 | Clean up every day | off | | `autoClean` |
+| Stay up to date | on | | in the app's preferences, not the settings file |
 | Left alone | empty | project names | `exempt` |
 
 The settings live in `~/Library/Application Support/Headroom/settings.json`. The app and the command line tool read the same file.
@@ -23,6 +24,12 @@ The settings live in `~/Library/Application Support/Headroom/settings.json`. The
 - **Ending servers** only applies to checkouts with no agent in them, and only to servers whose ports Headroom can see.
 - **Shutting a simulator down** keeps what is installed in it.
 - **A project that is left alone** is never held in line, paused or ended. The quickest way to add one is "Never do this to …" under a row on the Activity page.
+
+## Updates
+
+Headroom looks for a new version once a day and fetches it in the background. It restarts into it once the menu has been closed for ten minutes, the Mac is not slow, and nothing is paused, being cleaned, scanned or asked. Until then the menu says it is ready, with a Restart button. The Activity page lists each update.
+
+Only what is signed with the release key is accepted, both the list of versions and the app itself. "Check for Updates…" in the settings menu asks at once, also when the rule is off. A build from source has neither the rule nor the menu item.
 
 ## The daily clean
 
