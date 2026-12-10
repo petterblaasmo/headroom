@@ -115,14 +115,14 @@ extension AppModel {
         show(toast: "Shutting down \(simulator.title)")
     }
 
-    /// Switched on, shuts down the simulators no app has run in for the time the rule gives. Never one
+    /// Switched on, shuts down the simulators nothing has been done in for the time the rule gives. Never one
     /// that is left alone.
     func considerSimulators(_ next: Snapshot, enabled: Bool? = nil, after: TimeInterval? = nil) {
         shuttingDown = shuttingDown.filter { next.cause($0) != nil }
         guard actsOnProcesses, enabled ?? settings.shutsSimulators else { return }
         for simulator in next.unusedSimulators(after: after ?? settings.shutSimulatorsAfter)
             where !settings.leavesAlone(simulator.title) {
-            shut(simulator, at: next.system.timestamp, note: "no app ran in it for \(Format.minutes(simulator.quietFor))")
+            shut(simulator, at: next.system.timestamp, note: "unused for \(Format.minutes(simulator.quietFor))")
         }
     }
 

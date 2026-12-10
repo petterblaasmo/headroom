@@ -25,7 +25,7 @@ public struct HeadroomSettings: Codable, Sendable, Equatable {
     public var autoEndServers: Bool?
     /// How long a server must have gone unused before that, in seconds. Nil means two hours.
     public var endServersAfterSeconds: Int?
-    /// Whether Headroom shuts down simulators no app has run in for a long while. Nil means no.
+    /// Whether Headroom shuts down simulators nothing has been done in for a long while. Nil means no.
     public var autoShutSimulators: Bool?
     /// How long a simulator must have gone unused before that, in seconds. Nil means four hours.
     public var shutSimulatorsAfterSeconds: Int?

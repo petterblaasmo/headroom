@@ -28,8 +28,10 @@ public enum ProcessControl {
 }
 
 public enum Simulators {
-    /// How long no installed app must have run in a simulator before it is called unused.
+    /// How long no app must have done anything in a simulator before it is called unused.
     public static let unusedAfter: TimeInterval = 600
+    /// CPU, in percent of one core, that the apps open in a simulator use together when someone is using them.
+    public static let busyCPU = 1.0
 
     /// Shuts a booted simulator down, as Simulator's own menu does: what is installed in it stays. False if
     /// `simctl` refused.

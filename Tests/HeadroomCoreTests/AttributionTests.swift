@@ -147,7 +147,7 @@ private let device = "0D72F7AA-0000-4222-B671-52EA16409BA5"
 private let runtime = "/Library/Developer/CoreSimulator/Volumes/iOS_23A/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS.simruntime/Contents/Resources/RuntimeRoot"
 
 /// A booted simulator: its launchd, what iOS runs under it, and optionally an app someone installed.
-private func simulatorTree(app: Bool) -> [ProcessSample] {
+private func simulatorTree(app: Bool, cpu: Double = 0.3) -> [ProcessSample] {
     var tree = [
         ProcessSample(pid: 500, ppid: 1, execName: "launchd_sim", path: "\(runtime)/sbin/launchd_sim",
                       args: ["launchd_sim", "/Users/me/Library/Developer/CoreSimulator/Devices/\(device)/data/var/run/launchd_bootstrap.plist"],
@@ -158,7 +158,7 @@ private func simulatorTree(app: Bool) -> [ProcessSample] {
     if app {
         tree.append(ProcessSample(pid: 503, ppid: 500, execName: "Notes",
                                   path: "/Users/me/Library/Developer/CoreSimulator/Devices/\(device)/data/Containers/Bundle/Application/AB12/Notes.app/Notes",
-                                  footprint: gb / 2))
+                                  footprint: gb / 2, cpuPercent: cpu))
     }
     return tree
 }
@@ -173,19 +173,22 @@ private func simulatorTree(app: Bool) -> [ProcessSample] {
     #expect(simulator.pids == [500, 501, 502])
     #expect(simulator.footprint == gb / 100 + gb / 4 + gb / 8)
     #expect(simulator.clients == 0)
-    #expect(simulator.detail == "No app running")
+    #expect(simulator.detail == "No app open")
     #expect(simulator.age == 90_000)
     // Nothing of it is left among the loose processes.
     #expect(!all.contains { $0.kind != .simulator && !Set($0.pids).isDisjoint(with: [500, 501, 502]) })
 }
 
-@Test func anInstalledAppRunningMakesASimulatorInUse() throws {
-    let all = Attribution.causes(processes: simulatorTree(app: true), repo: { _ in nil }, simulator: { _ in nil })
+@Test func anAppDoingSomethingMakesASimulatorInUseAndOneLeftOpenDoesNot() throws {
+    let all = Attribution.causes(processes: simulatorTree(app: true, cpu: 6), repo: { _ in nil }, simulator: { _ in nil })
     let simulator = try #require(all.first)
     #expect(all.count == 1)
     #expect(simulator.title == "iOS simulator")
     #expect(simulator.clients == 1)
-    #expect(simulator.detail == "Notes running")
+    #expect(simulator.detail == "Notes open")
+    let left = try #require(Attribution.causes(processes: simulatorTree(app: true), repo: { _ in nil }, simulator: { _ in nil }).first)
+    #expect(left.clients == 0)
+    #expect(left.detail == "Notes open")
 }
 
 @Test func onlySimulatorsLeftLongEnoughCountAsUnused() {
@@ -202,7 +205,7 @@ private func simulatorTree(app: Bool) -> [ProcessSample] {
     #expect(snapshot.simulators.count == 3)
     #expect(snapshot.unusedSimulators().map(\.id) == ["sim:left"])
     #expect(snapshot.unusedSimulators(after: 14_400).isEmpty)
-    #expect(snapshot.causes[0].simulatorLine == "Just booted · no app running for 2 h")
+    #expect(snapshot.causes[0].simulatorLine == "Just booted · unused for 2 h")
     #expect(HistoryEvent(at: Date(), kind: .shutDown, subject: "iPhone 17 simulator", seconds: 7_200, bytes: 3 * gb,
-                         note: "no app ran in it for 2 h").what == "Shut down, held 3.0 GB · no app ran in it for 2 h")
+                         note: "unused for 2 h").what == "Shut down, held 3.0 GB · unused for 2 h")
 }

@@ -56,7 +56,7 @@ public enum Demo {
             browser(268, "feat/offline-sync"), browser(272, "feat/offline-sync"),
             website,
             // Booted for a test run two days ago and never shut down.
-            Cause(id: "sim:DEMO", kind: .simulator, title: "iPhone 17 simulator", detail: "No app running", anchorPID: 800,
+            Cause(id: "sim:DEMO", kind: .simulator, title: "iPhone 17 simulator", detail: "Notes open", anchorPID: 800,
                   pids: Array(800...980), repo: nil, agentName: nil, appPath: nil, footprint: 3 * gb + gb / 10, cpuPercent: 2,
                   diskWritePerSec: 0, age: 43 * 3_600, quietFor: 3 * 3_600),
             mail,

@@ -54,12 +54,12 @@ struct RulesView: View {
             group("Dev servers") { ServerRule(model: model) }
 
             group("Simulators") {
-                rule("Shut down simulators nobody uses", "A booted simulator no app runs in holds a few gigabytes. What is installed in it stays.") {
+                rule("Shut down simulators nobody uses", "A booted simulator holds a few gigabytes whether it is used or not. What is installed in it stays.") {
                     LunSwitch(isOn: Binding { model.settings.shutsSimulators } set: { model.settings.autoShutSimulators = $0 })
                 }
                 if model.settings.shutsSimulators {
                     Hairline().padding(.horizontal, Lun.space4)
-                    rule("After", "How long no app must have run in it.") {
+                    rule("After", "How long nothing must have happened in it.") {
                         Choice(value: Binding { Int(model.settings.shutSimulatorsAfter) } set: { model.settings.shutSimulatorsAfterSeconds = $0 },
                                options: [3_600, 7_200, 14_400, 28_800, 86_400]) { Format.duration(Double($0)) }
                     }

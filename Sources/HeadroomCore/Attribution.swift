@@ -187,12 +187,12 @@ public enum Attribution {
                                          appPath: group.kind == .app ? appBundle(group.anchor.path) : nil,
                                          memberCount: group.members.count,
                                          devServer: group.members.contains(where: Known.isDevServer))
-            let apps = group.kind == .simulator ? simulatorApps(group.members) : []
+            let apps = group.kind == .simulator ? simulatorApps(group.members) : ([], 0)
             if group.kind == .simulator {
                 if let name = simulatorID(group.anchor).flatMap(simulator) {
                     title = name.localizedCaseInsensitiveContains("simulator") ? name : "\(name) simulator"
                 }
-                detail = apps.isEmpty ? "No app running" : "\(apps.prefix(2).joined(separator: ", ")) running"
+                detail = apps.names.isEmpty ? "No app open" : "\(apps.names.prefix(2).joined(separator: ", ")) open"
             }
             return Cause(
                 id: group.key,
@@ -210,7 +210,8 @@ public enum Attribution {
                 agentPID: group.agent?.pid,
                 directory: workDir,
                 taskPIDs: group.tasks.sorted(),
-                clients: apps.count,
+                // An app left open does nothing; one somebody or some test is using keeps the processor a little busy.
+                clients: apps.cpu >= Simulators.busyCPU ? apps.names.count : 0,
                 age: group.kind == .simulator ? group.anchor.age : 0
             )
         }
@@ -247,14 +248,17 @@ public enum Attribution {
         return id.isEmpty ? nil : String(id)
     }
 
-    /// The apps someone installed that are running in a simulator, as opposed to what iOS runs by itself.
-    static func simulatorApps(_ members: [ProcessSample]) -> [String] {
+    /// The apps someone installed that are open in a simulator, as opposed to what iOS runs by itself, and
+    /// the CPU they use together.
+    static func simulatorApps(_ members: [ProcessSample]) -> (names: [String], cpu: Double) {
         var names = Set<String>()
+        var cpu = 0.0
         for process in members where process.path.contains("/data/Containers/Bundle/Application/") {
             let bundle = appBundlePath(process.path).map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension }
             names.insert(bundle ?? process.displayName)
+            cpu += process.cpuPercent
         }
-        return names.sorted()
+        return (names.sorted(), cpu)
     }
 
     /// What the person called the device: "iPhone 17 Pro".
