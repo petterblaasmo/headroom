@@ -10,7 +10,7 @@ usage: headroom <command>
   delete-key               Remove the stored key (Headroom then uses Claude Code)
   gate                     Claude Code PreToolUse hook: hold heavy builds until a slot is free
   gate-status              Show build slots, reservations and waiting agents
-  gate-pass                Let every waiting build start now
+  gate-pass <name>|--all   Let the waiting builds of a project start now
   install-hook             Add the gate hook to Claude Code's settings.json
   uninstall-hook           Remove it again
   mcp                      MCP server (stdio) with a machine_status tool for agents
@@ -426,9 +426,12 @@ case "delete-key":
 case "gate":
     await gate()
 case "gate-pass":
-    let waiting = BuildGate.readState().waiting
+    // By name, so that one word never starts every waiting build at once.
+    let wanted = arguments.dropFirst().joined(separator: " ")
+    let waiting = BuildGate.readState().waiting.filter { wanted == "--all" || (!wanted.isEmpty && $0.name.localizedCaseInsensitiveContains(wanted)) }
     for ticket in waiting { try? BuildGate.letThrough(ticket.id) }
-    print(waiting.isEmpty ? "Nothing is waiting." : "Let \(waiting.count) through: " + waiting.map(\.name).joined(separator: ", "))
+    print(waiting.isEmpty ? "Nothing waiting matches. Give part of a project's name, or --all."
+        : "Let \(waiting.count) through: " + waiting.map(\.name).joined(separator: ", "))
 case "gate-status":
     await gateStatus()
 case "mcp":
