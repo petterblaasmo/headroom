@@ -73,7 +73,7 @@ public enum Known {
 
 public enum Attribution {
     /// Groups raw processes into the things a person would name as the cause:
-    /// "an agent's Swift build in worktree X", "Lun Mail", "sourcekit-lsp".
+    /// "an agent's Swift build in worktree X", "Mail", "sourcekit-lsp".
     public static func causes(
         processes: [ProcessSample],
         repo: (String) -> RepoInfo?,

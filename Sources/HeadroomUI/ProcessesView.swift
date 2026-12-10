@@ -205,6 +205,7 @@ private struct RunningRow: View {
                     act("Quit", "Ask It to Quit; It May Ask You to Save First") {
                         model.perform(SuggestedAction(kind: .quitApp, causeID: cause.id, label: "Quit"))
                     }
+                    act("Restart", "Quit It and Open It Again; It May Ask You to Save First") { model.restart(cause) }
                     act("Force quit", "End It Now, Without Saving") {
                         model.perform(SuggestedAction(kind: .terminate, causeID: cause.id, label: "Force quit"))
                     }
