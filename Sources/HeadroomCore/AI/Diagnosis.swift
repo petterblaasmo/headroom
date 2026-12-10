@@ -45,7 +45,7 @@ extension Diagnosis {
     {"type":"object","additionalProperties":false,"required":["headline","explanation","actions","prevention"],
      "properties":{
       "headline":{"type":"string","description":"One plain sentence naming the main cause, under 90 characters."},
-      "explanation":{"type":"string","description":"2-4 short sentences: what is happening, why it makes the Mac slow, and how sure you are."},
+      "explanation":{"type":"string","description":"At most 3 short sentences, under 300 characters: what is happening, why it makes the Mac slow, and how sure you are."},
       "actions":{"type":"array","maxItems":4,"items":{"type":"object","additionalProperties":false,
         "required":["kind","causeID","pid","label","why"],
         "properties":{
@@ -55,8 +55,14 @@ extension Diagnosis {
           "label":{"type":"string","description":"Button text, under 32 characters."},
           "why":{"type":"string","description":"One short sentence."}}}},
       "prevention":{"type":"array","maxItems":3,"items":{"type":"string"},
-        "description":"Concrete changes that stop this from happening again."}}}
+        "description":"Concrete changes that stop this from happening again, each one short sentence under 100 characters."}}}
     """
+
+    /// The causes this diagnosis acts on that exist in `snapshot`. Once one of them quits, ends or finishes,
+    /// the diagnosis describes a Mac that is gone.
+    public func targets(in snapshot: Snapshot) -> Set<String> {
+        Set(validated(against: snapshot).compactMap(\.causeID))
+    }
 
     /// Keeps only actions that point at something real and safe in `snapshot`.
     public func validated(against snapshot: Snapshot) -> [SuggestedAction] {

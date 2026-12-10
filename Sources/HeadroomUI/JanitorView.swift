@@ -1,171 +1,133 @@
 import HeadroomCore
 import SwiftUI
 
-/// Entry point on the main page.
-struct DiskRow: View {
-    let model: AppModel
-
-    var body: some View {
-        Button { model.page = .disk } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "internaldrive.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.teal)
-                    .frame(width: 24, height: 24)
-                    .background(.teal.opacity(0.15), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Free up space")
-                        .font(.callout.weight(.medium))
-                    caption
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer()
-                if let report = model.diskReport, report.bytes(.safe) > 0 {
-                    Text(Format.bytes(report.bytes(.safe)))
-                        .font(.callout.weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(.green)
-                }
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    /// A Text, not a String, so the date follows the view's English locale rather than the system's.
-    private var caption: Text {
-        if model.isScanning { return Text("Scanning…") }
-        guard let report = model.diskReport else { return Text("Find finished worktrees, build output and caches") }
-        let status = report.bytes(.safe) > 0 ? "Safe to remove" : "Nothing to remove"
-        return Text("\(status) · scanned \(report.scannedAt, format: .relative(presentation: .named))")
-    }
-}
-
+/// Free up space: what the scan found, Claude's picks, and the one button that removes what is ticked.
 struct JanitorView: View {
     @Bindable var model: AppModel
     @State private var showsKept = false
     @Environment(\.isSnapshotRender) private var rendering
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            header
+        VStack(alignment: .leading, spacing: Lun.space4) {
+            topBar
             if let report = model.diskReport {
-                DiskBar(report: report)
-                AdviceCard(model: model)
-                if let result = model.cleanResult { ResultBanner(result: result) }
-                if rendering {
-                    lists(report, limit: 4)
-                } else {
-                    ScrollView {
-                        lists(report, limit: nil)
-                            .padding(.trailing, 8)
+                summary(report)
+                AdviceRow(model: model)
+                AutoCleanRow(model: model)
+                if let failures = model.cleanResult?.failures, !failures.isEmpty {
+                    VStack(alignment: .leading, spacing: Lun.space1) {
+                        ForEach(failures.prefix(3)) { failure in
+                            Text("\(failure.title): \(failure.message ?? "couldn’t be removed")")
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-                    .frame(maxHeight: 380)
+                    .font(Lun.callout)
+                    .foregroundStyle(Lun.muted)
+                    .padding(.horizontal, Lun.space4)
                 }
-                ActionBar(model: model)
-            } else if let progress = model.scanProgress {
-                ScanningView(progress: progress)
+                BoundedScroll(maxHeight: 300) { lists(report, limit: rendering ? 3 : nil) }
+                Foot(model: model)
             } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Headroom looks through your git checkouts and agent worktrees, Xcode's folders, simulators and tool caches, and lists what can go. Nothing is removed until you confirm.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button("Scan") { model.scanDisk() }
-                        .buttonStyle(PillButtonStyle())
-                }
+                intro
             }
         }
     }
 
-    private var header: some View {
-        HStack(spacing: 8) {
-            Button { model.page = .overview } label: {
-                Image(systemName: "chevron.left")
-                    .font(.callout.weight(.semibold))
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Free up space")
-                    .font(.headline)
-                if let report = model.diskReport {
-                    Text("\(report.checkouts) checkouts scanned \(report.scannedAt, format: .relative(presentation: .named))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
+    private var topBar: some View {
+        HStack {
+            IconButton(symbol: "chevron.left", help: "Back") { model.page = .overview }
             Spacer()
             if let progress = model.scanProgress, model.diskReport != nil {
-                ProgressView(value: Double(progress.done), total: Double(max(progress.total, 1)))
+                ProgressBar(fraction: Double(progress.done) / Double(max(progress.total, 1)))
                     .frame(width: 60)
-            } else if model.diskReport != nil {
+                    .padding(.trailing, Lun.space2)
+            } else if model.diskReport != nil && model.cleaning == nil {
                 Button("Rescan") { model.scanDisk() }
-                    .buttonStyle(PillButtonStyle())
-                    .disabled(model.cleaning != nil)
+                    .buttonStyle(LunLinkStyle())
+                    .padding(.trailing, Lun.space2)
             }
         }
+        .padding(.horizontal, Lun.space2)
+        .padding(.top, Lun.space1)
+    }
+
+    private func summary(_ report: DiskReport) -> some View {
+        VStack(alignment: .leading, spacing: Lun.space1) {
+            Text(report.bytes(.safe) > 0 ? "\(Format.bytes(report.bytes(.safe))) can go" : "Nothing to remove")
+                .lunTitle()
+            Text("\(Format.bytes(report.freeBytes)) free of \(Format.bytes(report.totalBytes)) · scanned \(report.scannedAt, format: .relative(presentation: .named))")
+                .font(Lun.callout)
+                .foregroundStyle(Lun.muted)
+                .monospacedDigit()
+        }
+        .padding(.horizontal, Lun.space4)
+    }
+
+    private var intro: some View {
+        VStack(alignment: .leading, spacing: Lun.space4) {
+            VStack(alignment: .leading, spacing: Lun.space1) {
+                Text("Find space you can get back")
+                    .lunTitle()
+                Text("Finished worktrees, old builds, Xcode leftovers and caches. Nothing goes until you say so.")
+                    .font(Lun.callout)
+                    .foregroundStyle(Lun.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let progress = model.scanProgress {
+                VStack(alignment: .leading, spacing: Lun.space15) {
+                    ProgressBar(fraction: Double(progress.done) / Double(max(progress.total, 1)))
+                    Text(progress.total > 1 ? "Checking \(progress.done) of \(progress.total)" : "Finding checkouts")
+                        .font(Lun.callout)
+                        .foregroundStyle(Lun.muted)
+                        .monospacedDigit()
+                }
+            } else {
+                Button("Scan") { model.scanDisk() }
+                    .buttonStyle(LunButtonStyle(kind: .filled))
+            }
+        }
+        .padding(.horizontal, Lun.space4)
+        .padding(.bottom, Lun.space2)
     }
 
     @ViewBuilder
     private func lists(_ report: DiskReport, limit: Int?) -> some View {
         let picks = model.advicePicks
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Lun.space6) {
             ForEach([CleanupSafety.safe, .check], id: \.self) { safety in
                 let items = report.items(safety)
                 if !items.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text(safety == .safe ? "SAFE TO REMOVE" : "CHECK FIRST")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                            Text(Format.bytes(report.bytes(safety)))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.tertiary)
-                                .monospacedDigit()
-                            Spacer()
-                            Button("Select all") { model.selectAll(safety) }
-                                .buttonStyle(LinkButtonStyle())
+                    let allSelected = items.allSatisfy { model.selection.contains($0.id) }
+                    VStack(alignment: .leading, spacing: Lun.space2) {
+                        GroupLabel(text: "\(safety == .safe ? "Safe to remove" : "Check first") · \(Format.bytes(report.bytes(safety)))") {
+                            Button(allSelected ? "Select none" : "Select all") {
+                                if allSelected { model.deselectAll(safety) } else { model.selectAll(safety) }
+                            }
+                            .buttonStyle(LunLinkStyle())
                         }
-                        ForEach(limit.map { Array(items.prefix($0)) } ?? items) { item in
+                        RowGroup(data: limit.map { Array(items.prefix($0)) } ?? items) { item in
                             CleanupRow(item: item, selected: model.selection.contains(item.id), pick: picks[item.id]) {
                                 model.toggle(item)
                             }
                         }
                         if let limit, items.count > limit {
                             Text("\(items.count - limit) more")
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
-                                .padding(.leading, 30)
+                                .font(Lun.callout)
+                                .foregroundStyle(Lun.muted)
+                                .padding(.horizontal, Lun.space4)
                         }
                     }
                 }
             }
             let kept = report.items(.keep)
             if !kept.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Button { showsKept.toggle() } label: {
-                        HStack(spacing: 4) {
-                            Text("IN USE, KEPT")
-                                .font(.caption.weight(.semibold))
-                            Text("\(Format.bytes(report.bytes(.keep))) in \(kept.count)")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.tertiary)
-                            Image(systemName: showsKept ? "chevron.up" : "chevron.down")
-                                .font(.caption2.weight(.semibold))
-                        }
-                        .foregroundStyle(.secondary)
-                        .contentShape(Rectangle())
+                VStack(alignment: .leading, spacing: Lun.space2) {
+                    GroupLabel(text: "In use, kept · \(Format.bytes(report.bytes(.keep)))") {
+                        Button(showsKept ? "Hide" : "Show") { showsKept.toggle() }
+                            .buttonStyle(LunLinkStyle())
                     }
-                    .buttonStyle(.plain)
                     if showsKept {
-                        ForEach(kept) { item in
+                        RowGroup(data: kept) { item in
                             CleanupRow(item: item, selected: false, pick: nil, action: {})
                         }
                     }
@@ -175,108 +137,65 @@ struct JanitorView: View {
     }
 }
 
-struct DiskBar: View {
-    let report: DiskReport
-
-    var body: some View {
-        let total = Double(max(report.totalBytes, 1))
-        let safe = Double(report.bytes(.safe)) / total
-        let check = Double(report.bytes(.check)) / total
-        let free = Double(report.freeBytes) / total
-        VStack(alignment: .leading, spacing: 6) {
-            GeometryReader { proxy in
-                HStack(spacing: 0) {
-                    Rectangle().fill(Color.primary.opacity(0.22))
-                        .frame(width: proxy.size.width * max(0, 1 - safe - check - free))
-                    Rectangle().fill(Color.orange).frame(width: proxy.size.width * check)
-                    Rectangle().fill(Color.green).frame(width: proxy.size.width * safe)
-                    Rectangle().fill(Color.primary.opacity(0.06))
-                }
-                .clipShape(Capsule())
-            }
-            .frame(height: 10)
-            HStack(spacing: 12) {
-                legend(.green, "\(Format.bytes(report.bytes(.safe))) safe")
-                legend(.orange, "\(Format.bytes(report.bytes(.check))) check")
-                legend(Color.primary.opacity(0.12), "\(Format.bytes(report.freeBytes)) free of \(Format.bytes(report.totalBytes))")
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .monospacedDigit()
-        }
-    }
-
-    private func legend(_ color: Color, _ text: String) -> some View {
-        HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 7, height: 7)
-            Text(text)
-        }
-    }
-}
-
-struct AdviceCard: View {
+/// Claude's read of the scan, as one row: what it would remove, and a button that ticks exactly that.
+struct AdviceRow: View {
     let model: AppModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "sparkles").foregroundStyle(.purple)
-                Text("Claude")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if model.isAdvising {
-                    ProgressView().controlSize(.small)
-                    Text("Reading the scan…")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Button(model.cleanupAdvice == nil ? "What should go?" : "Ask again") {
-                        Task { await model.adviseCleanup() }
-                    }
-                    .buttonStyle(PillButtonStyle())
-                }
-            }
-            if let advice = model.cleanupAdvice {
-                Text(advice.headline)
-                    .font(.callout.weight(.semibold))
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(advice.explanation)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                ForEach(advice.cautions, id: \.self) { caution in
-                    Label {
-                        Text(caution).fixedSize(horizontal: false, vertical: true)
-                    } icon: {
-                        Image(systemName: "exclamationmark.circle")
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-                let picks = model.advicePicks
-                if !picks.isEmpty {
-                    let bytes = picks.keys.compactMap { model.diskReport?.item($0)?.bytes }.reduce(0, +)
-                    Button("Select Claude's \(picks.count) picks · \(Format.bytes(bytes))") { model.selectAdvice() }
-                        .buttonStyle(PillButtonStyle())
-                }
-            } else if !model.isAdvising {
-                Text("Ask Claude which of these to remove, and why the space piled up.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            if let error = model.adviceError {
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(.red)
+        HStack(spacing: Lun.space3) {
+            RowText(title: "Claude’s picks", line: line, lineLimit: 2)
+            if model.isAdvising {
+                ProgressView().controlSize(.small)
+            } else if model.cleanupAdvice == nil {
+                Button("Ask") { Task { await model.adviseCleanup() } }
+                    .buttonStyle(LunButtonStyle(small: true))
+            } else if !picks.isEmpty && model.selection != picks {
+                Button("Select") { model.selectAdvice() }
+                    .buttonStyle(LunButtonStyle(small: true))
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            LinearGradient(colors: [.purple.opacity(0.12), .blue.opacity(0.06)], startPoint: .topLeading, endPoint: .bottomTrailing),
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
+        .lunRow()
+        .lunCard()
+    }
+
+    private var picks: Set<String> { Set(model.advicePicks.keys) }
+
+    private var line: String {
+        if model.isAdvising { return "Reading the scan" }
+        if let advice = model.cleanupAdvice { return advice.headline }
+        return model.adviceError ?? "Ask which of these are worth removing"
+    }
+}
+
+/// The daily clean as one row: what it does, and its switch. Turning it on asks first, in the foot.
+struct AutoCleanRow: View {
+    let model: AppModel
+
+    var body: some View {
+        let on = model.settings.cleansUp
+        HStack(spacing: Lun.space3) {
+            RowText(title: on ? "Cleans up by itself" : "Clean up by itself", line: line, lineLimit: 2)
+            if on {
+                Button("Turn Off") { model.turnOffAutoClean() }
+                    .buttonStyle(LunButtonStyle(small: true))
+            } else if !model.confirmingAutoClean {
+                Button("Turn On…") {
+                    model.confirmingClean = false
+                    model.confirmingAutoClean = true
+                }
+                .buttonStyle(LunButtonStyle(small: true))
+            }
+        }
+        .lunRow()
+        .lunCard()
+    }
+
+    private var line: String {
+        guard model.settings.cleansUp else { return "Once a day, what is safe to remove" }
+        guard let last = model.lastAutoClean else { return "Once a day, starting with a fresh scan" }
+        let when = Date.RelativeFormatStyle(presentation: .named, locale: Locale(identifier: "en_GB")).format(last)
+        let freed = model.lastAutoCleanBytes > 0 ? "Freed \(Format.bytes(model.lastAutoCleanBytes))" : "Found nothing to remove"
+        return "\(freed) \(when) · runs once a day"
     }
 }
 
@@ -285,167 +204,147 @@ struct CleanupRow: View {
     let selected: Bool
     let pick: String?
     let action: () -> Void
+    @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: item.safety == .keep ? "lock.fill" : selected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 15))
-                    .foregroundStyle(item.safety == .keep ? Color.secondary : selected ? Color.accentColor : Color.secondary)
-                    .frame(width: 18, height: 18)
-                Image(systemName: item.kind.symbol)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(item.kind.tint)
-                    .frame(width: 20, height: 20)
-                    .background(item.kind.tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title)
-                        .font(.callout.weight(.medium))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Text(item.detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if let pick {
-                        Label(pick, systemImage: "sparkles")
-                            .font(.caption)
-                            .foregroundStyle(.purple)
-                            .lineLimit(2)
-                    } else if item.safety != .safe {
-                        Text(item.reason)
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                Spacer(minLength: 6)
+            HStack(alignment: .firstTextBaseline, spacing: Lun.space3) {
+                Checkbox(selected: selected, locked: item.safety == .keep)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
+                RowText(title: item.title, line: line, lineLimit: item.safety == .safe ? 1 : 3, dim: item.safety == .keep)
                 Text(Format.bytes(item.bytes))
-                    .font(.callout.weight(.medium))
+                    .font(Lun.body)
+                    .foregroundStyle(item.safety == .keep ? Lun.muted : Lun.ink)
                     .monospacedDigit()
             }
+            .lunRow()
+            .background(hovering && item.safety != .keep ? Lun.hover : .clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(item.safety == .keep)
+        .animation(Lun.quick, value: hovering)
+        .onHover { hovering = $0 }
         .help(item.reason)
+    }
+
+    /// Claude's reason when it picked this; what would be lost for things to check; why it stays for things kept.
+    private var line: String {
+        if let pick { return pick }
+        return item.safety == .safe ? item.detail : item.reason
     }
 }
 
-struct ActionBar: View {
+/// Ticked is ink with ground on top, as a switch that is on.
+struct Checkbox: View {
+    let selected: Bool
+    let locked: Bool
+
+    var body: some View {
+        ZStack {
+            if locked {
+                Image(systemName: "lock")
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(Lun.muted)
+            } else if selected {
+                Circle().fill(Lun.ink)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(Lun.ground)
+            } else {
+                Circle().strokeBorder(Lun.faint, lineWidth: 1.5)
+            }
+        }
+        .frame(width: 16, height: 16)
+        .animation(Lun.quick, value: selected)
+    }
+}
+
+/// The foot of the page: what is ticked and the one filled button, then the question before anything goes.
+struct Foot: View {
     @Bindable var model: AppModel
 
     var body: some View {
         let items = model.selectedItems
-        VStack(alignment: .leading, spacing: 8) {
-            Divider()
+        VStack(alignment: .leading, spacing: Lun.space3) {
             if let cleaning = model.cleaning {
-                HStack(spacing: 8) {
-                    ProgressView(value: Double(cleaning.done), total: Double(max(cleaning.total, 1)))
-                    Text("Removing \(min(cleaning.done + 1, cleaning.total)) of \(cleaning.total)…")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: Lun.space15) {
+                    ProgressBar(fraction: Double(cleaning.done) / Double(max(cleaning.total, 1)))
+                    Text("Removing \(min(cleaning.done + 1, cleaning.total)) of \(cleaning.total)")
+                        .font(Lun.callout)
+                        .foregroundStyle(Lun.muted)
                         .monospacedDigit()
                 }
+            } else if model.confirmingAutoClean {
+                let picks = model.autoCleanPicks
+                VStack(alignment: .leading, spacing: Lun.space1) {
+                    Text("Remove what is safe every day?")
+                        .font(Lun.body)
+                    Text(daily(picks))
+                        .font(Lun.callout)
+                        .foregroundStyle(Lun.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: Lun.space1) {
+                    Button("Turn On") { model.turnOnAutoClean() }
+                        .buttonStyle(LunButtonStyle(kind: .filled))
+                    Button("Not now") { model.confirmingAutoClean = false }
+                        .buttonStyle(LunButtonStyle(kind: .plain))
+                }
             } else if model.confirmingClean {
-                Text(confirmation(items))
-                    .font(.caption)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    Spacer()
-                    Button("Cancel") { model.confirmingClean = false }
-                        .buttonStyle(PillButtonStyle())
-                    Button("Remove \(Format.bytes(model.selectedBytes))") { model.cleanSelected() }
-                        .buttonStyle(PillButtonStyle(tint: .red))
+                VStack(alignment: .leading, spacing: Lun.space1) {
+                    Text("Remove \(Format.bytes(model.selectedBytes)) for good?")
+                        .font(Lun.body)
+                    Text(consequence(items))
+                        .font(Lun.callout)
+                        .foregroundStyle(Lun.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: Lun.space1) {
+                    Button("Remove") { model.cleanSelected() }
+                        .buttonStyle(LunButtonStyle(kind: .filled))
+                    Button("Not now") { model.confirmingClean = false }
+                        .buttonStyle(LunButtonStyle(kind: .plain))
                 }
             } else {
                 HStack {
-                    Text(items.isEmpty ? "Select what to remove" : "\(items.count) selected · \(Format.bytes(model.selectedBytes))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Text(items.isEmpty ? "Tick what should go" : "\(items.count) ticked · \(Format.bytes(model.selectedBytes))")
+                        .font(Lun.callout)
+                        .foregroundStyle(Lun.muted)
                         .monospacedDigit()
                     Spacer()
-                    if !items.isEmpty {
-                        Button("Clear") { model.selection.removeAll() }
-                            .buttonStyle(LinkButtonStyle())
+                    if !items.isEmpty && !model.isScanning {
+                        Button("Remove…") {
+                            model.confirmingAutoClean = false
+                            model.confirmingClean = true
+                        }
+                            .buttonStyle(LunButtonStyle(kind: .filled))
                     }
-                    Button("Remove…") { model.confirmingClean = true }
-                        .buttonStyle(PillButtonStyle())
-                        .disabled(items.isEmpty || model.isScanning)
                 }
+                .frame(minHeight: 28)
             }
         }
+        .padding(.leading, Lun.space4)
+        .padding(.trailing, Lun.space2)
+        .padding(.bottom, Lun.space2)
     }
 
-    private func confirmation(_ items: [CleanupItem]) -> String {
-        let worktrees = items.filter { $0.kind == .worktree }.count
-        var parts: [String] = []
-        if worktrees > 0 { parts.append("\(worktrees) worktree\(worktrees == 1 ? "" : "s") go through `git worktree remove`; branches and commits stay") }
-        if items.count > worktrees { parts.append("the rest is deleted, not moved to the Trash") }
-        return "Remove \(items.count) item\(items.count == 1 ? "" : "s") (\(Format.bytes(model.selectedBytes)))? "
-            + parts.joined(separator: ", and ").prefix(1).uppercased() + parts.joined(separator: ", and ").dropFirst() + "."
-    }
-}
-
-struct ResultBanner: View {
-    let result: CleanResult
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label("Freed \(Format.bytes(UInt64(max(0, result.freedBytes))))", systemImage: "checkmark.circle.fill")
-                .font(.callout.weight(.medium))
-                .foregroundStyle(.green)
-            ForEach(result.failures) { failure in
-                Text("\(failure.title): \(failure.message ?? "failed")")
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-}
-
-struct ScanningView: View {
-    let progress: ScanProgress
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ProgressView(value: Double(progress.done), total: Double(max(progress.total, 1)))
-            Text(progress.total > 1 ? "Checking \(progress.done) of \(progress.total)…" : "Finding checkouts…")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-            if !progress.current.isEmpty {
-                Text((progress.current as NSString).abbreviatingWithTildeInPath)
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-        }
-    }
-}
-
-extension CleanupKind {
-    var symbol: String {
-        switch self {
-        case .worktree: "arrow.triangle.branch"
-        case .buildOutput: "hammer.fill"
-        case .xcode: "wrench.and.screwdriver.fill"
-        case .simulator: "iphone"
-        case .cache: "archivebox.fill"
-        }
+    /// What switching the daily clean on does first, and from then on.
+    private func daily(_ picks: [CleanupItem]) -> String {
+        let bytes = picks.reduce(0) { $0 + $1.bytes }
+        // "About", because the run starts with a fresh scan and removes what that one finds.
+        let first = picks.isEmpty ? "Nothing goes right now, then"
+            : "About \(Format.bytes(bytes)) goes now (\(AutoClean.describe(picks))), then"
+        return "\(first) whatever turns safe each day. Branches and commits stay. Nothing goes to the Bin."
     }
 
-    var tint: Color {
-        switch self {
-        case .worktree: .indigo
-        case .buildOutput: .orange
-        case .xcode: .blue
-        case .simulator: .teal
-        case .cache: .brown
+    private func consequence(_ items: [CleanupItem]) -> String {
+        let worktrees = items.contains { $0.kind == .worktree }
+        let others = items.contains { $0.kind != .worktree }
+        switch (worktrees, others) {
+        case (true, true): return "Branches and commits stay. Nothing goes to the Bin."
+        case (true, false): return "Branches and commits stay."
+        default: return "Nothing goes to the Bin."
         }
     }
 }

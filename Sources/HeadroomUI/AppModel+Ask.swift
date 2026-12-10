@@ -5,14 +5,14 @@ import HeadroomCore
 extension AppModel {
     /// Collects a minute of samples and writes one condensed row when the minute turns.
     func recordMinute(_ snapshot: Snapshot) {
-        guard recordsHistory, let history else { return }
+        guard recordsHistory, history != nil else { return }
         let minute = Self.minuteStart(snapshot.system.timestamp)
         if let first = minuteSnapshots.first, Self.minuteStart(first.system.timestamp) != minute {
             let row = MinuteRow(minute: Self.minuteStart(first.system.timestamp), snapshots: minuteSnapshots)
             minuteSnapshots.removeAll()
             let prune = Date().timeIntervalSince(lastPrune) > 3_600
             if prune { lastPrune = Date() }
-            Task.detached(priority: .utility) {
+            reloadToday { history in
                 if let row { history.record(row) }
                 if prune { history.prune() }
             }
@@ -52,5 +52,14 @@ extension AppModel {
 
     public func clearConversation() {
         askTurns.removeAll()
+        page = .overview
+    }
+
+    /// Opens the conversation on a question about one slow moment.
+    public func ask(about moment: SlowMoment) {
+        let time = DateFormatter()
+        time.dateFormat = "HH:mm"
+        page = .ask
+        Task { await ask("Why was it slow at \(time.string(from: moment.start))?") }
     }
 }
