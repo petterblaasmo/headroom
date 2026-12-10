@@ -1,7 +1,9 @@
 import Foundation
 import HeadroomCore
+import UserNotifications
 
-/// The disk janitor: scan, ask Claude, pick, confirm, clean. Nothing is removed without the confirm step.
+/// The disk janitor: scan, ask Claude, pick, confirm, clean. Nothing is removed without the confirm step,
+/// except by the daily clean, which the person switches on with a confirm of its own.
 extension AppModel {
     public var isScanning: Bool { scanProgress != nil }
 
@@ -90,26 +92,88 @@ extension AppModel {
 
     /// Runs after the user confirmed in the UI.
     public func cleanSelected() {
-        let items = selectedItems
+        clean(selectedItems, automatic: false)
+    }
+
+    private func clean(_ items: [CleanupItem], automatic: Bool) {
         guard !items.isEmpty, cleaning == nil, scanProgress == nil else { return }
         cleaning = (0, items.count)
         cleanResult = nil
-        Task.detached(priority: .userInitiated) { [self] in
+        Task.detached(priority: automatic ? .utility : .userInitiated) { [self] in
             let result = Janitor.clean(items) { done, total in
                 Task { @MainActor in
                     guard self.cleaning != nil else { return }
                     self.cleaning = (done, total)
                 }
             }
-            await finishClean(result)
+            await finishClean(result, of: items, automatic: automatic)
         }
     }
 
-    func finishClean(_ result: CleanResult) {
+    // MARK: The daily clean
+
+    /// What the daily clean would take from the scan at hand.
+    public var autoCleanPicks: [CleanupItem] {
+        diskReport.map { AutoClean.picks($0, now: Date()) } ?? []
+    }
+
+    /// The person's yes: from now on what is safe goes once a day, starting now.
+    public func turnOnAutoClean() {
+        confirmingAutoClean = false
+        settings.autoClean = true
+        lastAutoClean = nil
+    }
+
+    public func turnOffAutoClean() {
+        confirmingAutoClean = false
+        settings.autoClean = false
+    }
+
+    /// Once a day: scan, then remove what `AutoClean` picks from that scan. Only the installed app does this.
+    func considerAutoClean() {
+        guard actsOnProcesses else { return }
+        let busy = scanProgress != nil || cleaning != nil || confirmingClean || slowSince != nil || !holds.isEmpty
+        switch AutoClean.next(enabled: settings.cleansUp, lastRun: lastAutoClean, report: diskReport, busy: busy, now: Date()) {
+        case .wait:
+            break
+        case .scan:
+            scanDisk()
+        case .clean(let items):
+            lastAutoClean = Date()
+            lastAutoCleanBytes = 0
+            clean(items, automatic: true)
+        }
+    }
+
+    /// Says once what the daily clean freed, if it was worth saying.
+    private func notifyCleaned(_ items: [CleanupItem], bytes: UInt64) {
+        guard isBundled, bytes >= 1_073_741_824 else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Freed \(Format.bytes(bytes))"
+        content.body = "Removed \(AutoClean.describe(items)). Branches and commits stay."
+        Task {
+            let center = UNUserNotificationCenter.current()
+            guard (try? await center.requestAuthorization(options: [.alert])) == true else { return }
+            try? await center.add(UNNotificationRequest(identifier: "cleaned", content: content, trigger: nil))
+        }
+    }
+
+    func finishClean(_ result: CleanResult, of items: [CleanupItem] = [], automatic: Bool = false) {
         cleaning = nil
         confirmingClean = false
         cleanResult = result
         let removed = Set(result.outcomes.filter(\.succeeded).map(\.id))
+        // The sizes the scan measured, not the volume's free space, which other apps move meanwhile.
+        let gone = items.filter { removed.contains($0.id) }
+        let bytes = gone.reduce(0) { $0 + $1.bytes }
+        if bytes > 0 {
+            let event = HistoryEvent(at: Date(), kind: .freed, subject: AutoClean.describe(gone), bytes: bytes)
+            reloadToday { $0.record(event) }
+        }
+        if automatic {
+            lastAutoCleanBytes = bytes
+            notifyCleaned(gone, bytes: bytes)
+        }
         if var report = diskReport {
             report.items.removeAll { removed.contains($0.id) }
             report.freeBytes = UInt64(max(0, Int64(report.freeBytes) + result.freedBytes))
