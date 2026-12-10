@@ -276,6 +276,7 @@ struct ActivityView: View {
         case .pause: "pause.fill"
         case .freed: "trash"
         case .ended: "xmark"
+        case .shutDown: "power"
         }
     }
 }

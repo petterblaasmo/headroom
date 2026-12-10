@@ -32,6 +32,8 @@ public actor Monitor {
     private var details: [pid_t: Details] = [:]
     /// When each workload was last seen in use, to tell work from leftovers.
     private var lastBusy: [String: Date] = [:]
+    /// When an installed app was last seen running in each simulator.
+    private var simulatorsUsed: [String: Date] = [:]
     private let repos: RepoResolver
 
     /// `repoLookupWait` bounds how long a sample waits to learn which repo a process works in, which can
@@ -58,6 +60,14 @@ public actor Monitor {
             causes[index].ports = ports.sorted()
             causes[index].clients = sockets.reduce(0) { $0 + $1.connected.filter(ports.contains).count }
         }
+        var used: [String: Date] = [:]
+        for index in causes.indices where causes[index].kind == .simulator {
+            let id = causes[index].id
+            let since = causes[index].clients > 0 ? system.timestamp : simulatorsUsed[id] ?? system.timestamp
+            used[id] = since
+            causes[index].quietFor = system.timestamp.timeIntervalSince(since)
+        }
+        simulatorsUsed = used
         let findings = Detectors.findings(system: system, causes: causes, processes: processes, thresholds: thresholds)
         let top = processes.sorted { $0.footprint > $1.footprint }.prefix(topCount)
         let hosts = Attribution.agentHostIDs(causes: causes, processes: processes)

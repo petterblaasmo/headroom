@@ -156,6 +156,8 @@ public enum CauseKind: String, Codable, Sendable {
     case browser
     /// Dev servers and other scripts running in a checkout.
     case server
+    /// A booted iOS simulator and everything that runs in it.
+    case simulator
 }
 
 public struct Cause: Codable, Sendable, Identifiable, Hashable {
@@ -181,12 +183,16 @@ public struct Cause: Codable, Sendable, Identifiable, Hashable {
     public var ports: [Int]
     /// For a server: the connections open to those ports right now. A page open in a browser holds one for
     /// as long as it is open, so none means nobody is looking at what it serves.
+    /// For a simulator: the installed apps running in it.
     public var clients: Int
-    /// For a server: how long it has been running, in seconds.
+    /// For a server: how long it has been running, in seconds. For a simulator: since it was booted.
     public var age: TimeInterval
+    /// For a simulator: seconds since an installed app last ran in it, for as long as this monitor has watched.
+    public var quietFor: TimeInterval
 
     public init(id: String, kind: CauseKind, title: String, detail: String, anchorPID: Int32, pids: [Int32], repo: RepoInfo?, agentName: String?, appPath: String?, footprint: UInt64, cpuPercent: Double, diskWritePerSec: Double,
-                agentPID: Int32? = nil, directory: String? = nil, taskPIDs: [Int32] = [], ports: [Int] = [], clients: Int = 0, age: TimeInterval = 0) {
+                agentPID: Int32? = nil, directory: String? = nil, taskPIDs: [Int32] = [], ports: [Int] = [], clients: Int = 0, age: TimeInterval = 0, quietFor: TimeInterval = 0) {
+        self.quietFor = quietFor
         self.agentPID = agentPID
         self.directory = directory
         self.taskPIDs = taskPIDs
@@ -208,6 +214,14 @@ public struct Cause: Codable, Sendable, Identifiable, Hashable {
     }
 
     public var processCount: Int { pids.count }
+    /// For a simulator: "Booted 2 d ago · no app running for 3 h", or the apps running in it.
+    public var simulatorLine: String {
+        let up = age >= 60 ? "Booted \(Format.duration(age)) ago" : "Just booted"
+        let use = clients > 0 ? detail : quietFor >= 60 ? "no app running for \(Format.minutes(quietFor))" : "no app running"
+        return "\(up) · \(use)"
+    }
+    /// For a simulator: the device's identifier, as `simctl` wants it.
+    public var simulatorID: String? { kind == .simulator && id.hasPrefix("sim:") ? String(id.dropFirst(4)) : nil }
     /// Kernel and other users' processes can't be paused or killed from a user app.
     public var isControllable: Bool { kind != .system }
 }
@@ -276,4 +290,10 @@ public struct Snapshot: Codable, Sendable {
 
     public func cause(_ id: String) -> Cause? { causes.first { $0.id == id } }
     public func workload(_ id: String) -> Workload? { workloads.first { $0.id == id } }
+
+    public var simulators: [Cause] { causes.filter { $0.kind == .simulator } }
+    /// The simulators no installed app has run in for at least `after` seconds.
+    public func unusedSimulators(after: TimeInterval = Simulators.unusedAfter) -> [Cause] {
+        simulators.filter { $0.clients == 0 && $0.quietFor >= after }
+    }
 }

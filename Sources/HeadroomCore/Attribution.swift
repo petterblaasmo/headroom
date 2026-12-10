@@ -18,12 +18,15 @@ public enum Known {
     ]
     public static let agents: Set<String> = ["claude", "codex", "gemini", "opencode", "aider", "cursor-agent", "amp"]
     public static let scriptHosts: Set<String> = ["node", "bun", "deno"]
+    /// Every process of a booted simulator descends from one of these; its arguments name the device.
+    static let simulatorHost = "launchd_sim"
     static let shells: Set<String> = ["zsh", "bash", "sh", "fish", "dash"]
     static let packageManagers: Set<String> = ["npm", "pnpm", "yarn", "bun", "npm-cli.js", "pnpm.cjs", "yarn.js"]
 
     /// Processes whose argv/cwd are worth reading (reading them for every process would be wasteful).
     public static func wantsDetails(_ name: String) -> Bool {
         buildDrivers.contains(name) || languageServers.contains(name) || agents.contains(name) || scriptHosts.contains(name)
+            || name == simulatorHost
     }
 
     static func isJSBuild(_ process: ProcessSample) -> Bool {
@@ -74,7 +77,8 @@ public enum Attribution {
     public static func causes(
         processes: [ProcessSample],
         repo: (String) -> RepoInfo?,
-        appBundle: (String) -> String? = Attribution.appBundlePath
+        appBundle: (String) -> String? = Attribution.appBundlePath,
+        simulator: (String) -> String? = Attribution.simulatorName
     ) -> [Cause] {
         let byPID = Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
 
@@ -112,7 +116,12 @@ public enum Attribution {
             var triggeredBy: ProcessSample?
             var isTask = false
 
-            if let driver = ancestors.last(where: Known.isBuildDriver) {
+            if let host = ancestors.last(where: { $0.execName == Known.simulatorHost }) {
+                // A simulator is hundreds of small processes; one by one they say nothing.
+                key = "sim:\(simulatorID(host) ?? String(host.pid))"
+                kind = .simulator
+                anchor = host
+            } else if let driver = ancestors.last(where: Known.isBuildDriver) {
                 key = "build:\(driver.pid)"
                 kind = .build
                 anchor = driver
@@ -173,11 +182,18 @@ public enum Attribution {
         return groups.values.map { group in
             let workDir = workingDirectory(of: group.anchor) ?? group.agent.flatMap(workingDirectory(of:))
             let repoInfo = workDir.flatMap(repo)
-            let (title, detail) = labels(group.kind, anchor: group.anchor, agent: group.agent,
+            var (title, detail) = labels(group.kind, anchor: group.anchor, agent: group.agent,
                                          triggeredBy: group.triggeredBy, repo: repoInfo,
                                          appPath: group.kind == .app ? appBundle(group.anchor.path) : nil,
                                          memberCount: group.members.count,
                                          devServer: group.members.contains(where: Known.isDevServer))
+            let apps = group.kind == .simulator ? simulatorApps(group.members) : []
+            if group.kind == .simulator {
+                if let name = simulatorID(group.anchor).flatMap(simulator) {
+                    title = name.localizedCaseInsensitiveContains("simulator") ? name : "\(name) simulator"
+                }
+                detail = apps.isEmpty ? "No app running" : "\(apps.prefix(2).joined(separator: ", ")) running"
+            }
             return Cause(
                 id: group.key,
                 kind: group.kind,
@@ -193,7 +209,9 @@ public enum Attribution {
                 diskWritePerSec: group.members.reduce(0) { $0 + $1.diskWritePerSec },
                 agentPID: group.agent?.pid,
                 directory: workDir,
-                taskPIDs: group.tasks.sorted()
+                taskPIDs: group.tasks.sorted(),
+                clients: apps.count,
+                age: group.kind == .simulator ? group.anchor.age : 0
             )
         }
         .sorted { ($0.footprint, $0.cpuPercent) > ($1.footprint, $1.cpuPercent) }
@@ -219,6 +237,33 @@ public enum Attribution {
         let bundle = String(path[..<range.lowerBound]) + ".app"
         // System XPC services live in frameworks, not apps; those are attributed via the responsible pid.
         return bundle.hasPrefix("/System/Library/Frameworks") ? nil : bundle
+    }
+
+    /// The device a simulator's launchd serves, from the path it was started with.
+    static func simulatorID(_ process: ProcessSample) -> String? {
+        let text = ([process.path] + (process.args ?? [])).joined(separator: " ")
+        guard let range = text.range(of: "/CoreSimulator/Devices/") else { return nil }
+        let id = text[range.upperBound...].prefix { $0 != "/" && $0 != " " }
+        return id.isEmpty ? nil : String(id)
+    }
+
+    /// The apps someone installed that are running in a simulator, as opposed to what iOS runs by itself.
+    static func simulatorApps(_ members: [ProcessSample]) -> [String] {
+        var names = Set<String>()
+        for process in members where process.path.contains("/data/Containers/Bundle/Application/") {
+            let bundle = appBundlePath(process.path).map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension }
+            names.insert(bundle ?? process.displayName)
+        }
+        return names.sorted()
+    }
+
+    /// What the person called the device: "iPhone 17 Pro".
+    public static func simulatorName(_ id: String) -> String? {
+        let file = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Developer/CoreSimulator/Devices/\(id)/device.plist")
+        guard let data = try? Data(contentsOf: file),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return nil }
+        return plist["name"] as? String
     }
 
     static func workingDirectory(of process: ProcessSample) -> String? {
@@ -264,6 +309,8 @@ public enum Attribution {
         case .app:
             let name = appPath.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension } ?? anchor.displayName
             return (name, memberCount == 1 ? "1 process" : "\(memberCount) processes")
+        case .simulator:
+            return ("iOS simulator", "")
         case .system, .other:
             let folder = (anchor.path as NSString).deletingLastPathComponent
             return (anchor.displayName, kind == .system ? "macOS" : (folder.isEmpty ? "" : folder.abbreviatingWithTilde))

@@ -29,6 +29,10 @@ public final class AppModel {
     @ObservationIgnored var lastReliefNotice: Date?
     /// Workloads whose servers are being ended, so they are not ended twice while they shut down.
     @ObservationIgnored var endingServers: Set<String> = []
+    /// Simulators on their way down, so none is asked twice and its row can say so.
+    public internal(set) var shuttingDown: Set<String> = []
+    /// How a simulator is shut down; a test puts its own in.
+    @ObservationIgnored var shutSimulator: @Sendable (String) -> Bool = Simulators.shutDown
     /// Something that went wrong with an action; stays until the next one.
     public var notice: String?
     /// Two or three words confirming what just happened; leaves by itself.
@@ -178,6 +182,7 @@ public final class AppModel {
         pausedSince = pausedSince.filter { paused[$0.key] != nil }
         considerRelief(next)
         considerServers(next)
+        considerSimulators(next)
         if let diagnosis {
             // Quitting or ending something Claude pointed at changes the picture, so its headline no longer holds.
             if diagnosisTargets.allSatisfy({ next.cause($0) != nil }) {

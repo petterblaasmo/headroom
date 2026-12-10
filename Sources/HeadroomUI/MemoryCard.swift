@@ -81,7 +81,7 @@ struct MemoryCard: View {
                                         .help(act.help)
                                 }
                             }
-                            .frame(width: 64, alignment: .trailing)
+                            .frame(minWidth: 64, alignment: .trailing)
                         }
                     }
                 }
@@ -113,6 +113,13 @@ struct MemoryCard: View {
                 several(&entry, holder.workloads)
             } else if let workload = holder.workloads.first {
                 work(&entry, workload)
+            } else if holder.kind == .simulator, let simulator = model.snapshot?.cause(holder.id) {
+                entry.line = model.shuttingDown.contains(holder.id) ? "Shutting down" : simulator.simulatorLine
+                if !model.shuttingDown.contains(holder.id) {
+                    entry.act = Act(label: "Shut down", help: "Shut the Simulator Down; What Is Installed in It Stays") {
+                        model.shutDown(simulator)
+                    }
+                }
             }
             return entry
         }

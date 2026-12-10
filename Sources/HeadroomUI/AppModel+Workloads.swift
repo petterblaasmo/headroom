@@ -104,3 +104,44 @@ extension AppModel {
         reloadToday { $0.record(event) }
     }
 }
+
+/// Simulators: booted for a test and then left, each holds a few gigabytes until someone shuts it down.
+extension AppModel {
+    /// Shuts one simulator down because the person asked.
+    public func shutDown(_ simulator: Cause) {
+        guard let snapshot else { return }
+        notice = nil
+        shut(simulator, at: snapshot.system.timestamp, note: "shut down by you")
+        show(toast: "Shutting down \(simulator.title)")
+    }
+
+    /// Switched on, shuts down the simulators no app has run in for the time the rule gives. Never one
+    /// that is left alone.
+    func considerSimulators(_ next: Snapshot, enabled: Bool? = nil, after: TimeInterval? = nil) {
+        shuttingDown = shuttingDown.filter { next.cause($0) != nil }
+        guard actsOnProcesses, enabled ?? settings.shutsSimulators else { return }
+        for simulator in next.unusedSimulators(after: after ?? settings.shutSimulatorsAfter)
+            where !settings.leavesAlone(simulator.title) {
+            shut(simulator, at: next.system.timestamp, note: "no app ran in it for \(Format.minutes(simulator.quietFor))")
+        }
+    }
+
+    private func shut(_ simulator: Cause, at date: Date, note: String) {
+        guard let id = simulator.simulatorID, !shuttingDown.contains(simulator.id) else { return }
+        shuttingDown.insert(simulator.id)
+        if recordsHistory {
+            let event = HistoryEvent(at: date, kind: .shutDown, subject: simulator.title, seconds: simulator.quietFor,
+                                     bytes: simulator.footprint, note: note)
+            reloadToday { $0.record(event) }
+        }
+        let run = shutSimulator
+        Task {
+            let done = await Task.detached { run(id) }.value
+            if !done {
+                shuttingDown.remove(simulator.id)
+                notice = "Couldn’t shut down \(simulator.title)."
+            }
+            await refresh()
+        }
+    }
+}

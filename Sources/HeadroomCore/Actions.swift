@@ -26,3 +26,15 @@ public enum ProcessControl {
 
     public static func isAlive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
 }
+
+public enum Simulators {
+    /// How long no installed app must have run in a simulator before it is called unused.
+    public static let unusedAfter: TimeInterval = 600
+
+    /// Shuts a booted simulator down, as Simulator's own menu does: what is installed in it stays. False if
+    /// `simctl` refused.
+    @discardableResult
+    public static func shutDown(_ id: String) -> Bool {
+        Subprocess.run("/usr/bin/xcrun", ["simctl", "shutdown", id], timeout: 60).succeeded
+    }
+}

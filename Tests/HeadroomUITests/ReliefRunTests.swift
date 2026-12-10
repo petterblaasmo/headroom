@@ -126,3 +126,36 @@ private func stats(_ pressure: MemoryPressure, at timestamp: Date) -> SystemStat
     for _ in 0..<40 where server.isRunning { try await Task.sleep(for: .milliseconds(50)) }
     #expect(!server.isRunning)
 }
+
+/// A simulator nobody uses is shut down, but only with the rule on, only after the time it gives, and once.
+@MainActor
+@Test func shutsDownAnUnusedSimulatorOnlyWhenTheRuleSaysSo() async throws {
+    final class Asked: @unchecked Sendable {
+        private let lock = NSLock()
+        private var ids: [String] = []
+        func add(_ id: String) { lock.withLock { ids.append(id) } }
+        var all: [String] { lock.withLock { ids } }
+    }
+    let asked = Asked()
+    let model = AppModel()
+    model.recordsHistory = false
+    model.actsInTests = true
+    model.shutSimulator = { asked.add($0); return true }
+    func simulator(_ id: String, apps: Int) -> Cause {
+        Cause(id: "sim:\(id)", kind: .simulator, title: id, detail: "", anchorPID: 1, pids: [1], repo: nil, agentName: nil,
+              appPath: nil, footprint: 3 * gb, cpuPercent: 0, diskWritePerSec: 0, clients: apps, quietFor: apps > 0 ? 0 : 5 * 3_600)
+    }
+    let snapshot = Snapshot(system: stats(.normal, at: Date(timeIntervalSince1970: 1_800_000_000)),
+                            causes: [simulator("LEFT", apps: 0), simulator("USED", apps: 1)], findings: [], topProcesses: [])
+
+    model.considerSimulators(snapshot, enabled: false, after: 14_400)
+    model.considerSimulators(snapshot, enabled: true, after: 8 * 3_600)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(asked.all.isEmpty)
+
+    model.considerSimulators(snapshot, enabled: true, after: 14_400)
+    model.considerSimulators(snapshot, enabled: true, after: 14_400)
+    for _ in 0..<40 where asked.all.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(asked.all == ["LEFT"])
+}
