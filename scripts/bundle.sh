@@ -1,17 +1,28 @@
 #!/usr/bin/env bash
 # Builds Headroom.app. With --install, copies it to ~/Applications, links the CLI into
 # ~/.local/bin and (re)starts the app.
+#
+#   VERSION=1.2.0          the version the app reports (default: the last tag, or 0.1)
+#   ARCHS="arm64 x86_64"   build for both kinds of Mac (default: this Mac's)
+#   SIGN_IDENTITY="Developer ID Application: …"   sign for other Macs, with the hardened runtime
+#   JOBS=4                 compiler jobs
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # Deliberately low: this app exists because parallel full-core builds swamp the machine.
 JOBS="${JOBS:-4}"
 APP="build/Headroom.app"
-VERSION="$(git describe --tags --always 2>/dev/null || echo 0)"
+TAG="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+SHORT="${VERSION:-${TAG#v}}"
+SHORT="${SHORT:-0.1}"
+BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 
-swift build -c release -j "$JOBS" --product HeadroomApp
-swift build -c release -j "$JOBS" --product headroom
-BIN="$(swift build -c release --show-bin-path)"
+ARCH_FLAGS=()
+for ARCH in ${ARCHS:-}; do ARCH_FLAGS+=(--arch "$ARCH"); done
+
+swift build -c release -j "$JOBS" ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"} --product HeadroomApp
+swift build -c release -j "$JOBS" ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"} --product headroom
+BIN="$(swift build -c release ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"} --show-bin-path)"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers"
@@ -28,8 +39,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>local.headroom</string>
   <key>CFBundleExecutable</key><string>HeadroomApp</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1</string>
-  <key>CFBundleVersion</key><string>${VERSION}</string>
+  <key>CFBundleShortVersionString</key><string>${SHORT}</string>
+  <key>CFBundleVersion</key><string>${BUILD}</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
@@ -40,9 +51,15 @@ PLIST
 # Ad-hoc by default. An ad-hoc signature changes with every build, so macOS asks again for access to
 # ~/Documents after each reinstall; SIGN_IDENTITY="Developer ID Application: …" keeps the grant.
 IDENTITY="${SIGN_IDENTITY:--}"
-codesign --force --sign "$IDENTITY" --timestamp=none "$APP/Contents/Helpers/headroom"
-codesign --force --sign "$IDENTITY" --timestamp=none "$APP"
-echo "Built $APP"
+if [[ "$IDENTITY" == "-" ]]; then
+  SIGN_FLAGS=(--timestamp=none)
+else
+  # What Apple's notary service asks of everything executable: the hardened runtime and a timestamp.
+  SIGN_FLAGS=(--options runtime --timestamp)
+fi
+codesign --force --sign "$IDENTITY" "${SIGN_FLAGS[@]}" --identifier local.headroom.cli "$APP/Contents/Helpers/headroom"
+codesign --force --sign "$IDENTITY" "${SIGN_FLAGS[@]}" "$APP"
+echo "Built $APP ($SHORT, build $BUILD)"
 
 if [[ "${1:-}" == "--install" ]]; then
   DEST="$HOME/Applications/Headroom.app"
