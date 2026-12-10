@@ -126,13 +126,14 @@ public enum Detectors {
 
     static func pauseOrQuit(_ cause: Cause) -> [SuggestedAction] {
         switch cause.kind {
-        case .build, .languageServer, .agent:
+        case .build, .languageServer, .agent, .browser, .server:
             [SuggestedAction(kind: .pause, causeID: cause.id, label: "Pause \(cause.title)")]
         case .app:
             [SuggestedAction(kind: .quitApp, causeID: cause.id, label: "Quit \(cause.title)")]
         case .other:
             [SuggestedAction(kind: .terminate, causeID: cause.id, label: "End \(cause.title)")]
-        case .system:
+        case .system, .simulator:
+            // A simulator is shut down through simctl, which the menu offers by itself.
             []
         }
     }
