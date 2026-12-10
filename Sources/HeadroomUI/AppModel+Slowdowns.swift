@@ -19,7 +19,7 @@ extension AppModel {
         }
     }
 
-    /// Reads today's moments and memory line from the history.
+    /// Reads today's moments and what Headroom did from the history.
     public func refreshMoments() {
         reloadToday()
     }
@@ -31,9 +31,11 @@ extension AppModel {
         Task.detached(priority: .utility) { [self] in
             work?(history)
             let day = history.day(since: since)
+            let activity = history.events(since: since.addingTimeInterval(-86_400))
             await MainActor.run {
                 self.moments = day.moments
-                self.dayLine = day.line
+                self.tally = day.tally
+                self.activity = activity
             }
         }
     }
@@ -54,15 +56,10 @@ extension AppModel {
         content.title = "Your Mac is slowing down"
         content.body = body
         if action != nil { content.categoryIdentifier = NotificationHandler.category }
-        let label = action?.label
         Task {
             let center = UNUserNotificationCenter.current()
             guard (try? await center.requestAuthorization(options: [.alert])) == true else { return }
-            if let label {
-                let fix = UNNotificationAction(identifier: NotificationHandler.fix, title: label)
-                center.setNotificationCategories([UNNotificationCategory(identifier: NotificationHandler.category, actions: [fix],
-                                                                         intentIdentifiers: [])])
-            }
+            center.setNotificationCategories(notificationCategories())
             try? await center.add(UNNotificationRequest(identifier: "slowdown", content: content, trigger: nil))
         }
     }
@@ -77,7 +74,12 @@ extension AppModel {
 
     func startNotifications() {
         guard isBundled, notificationHandler == nil else { return }
-        let handler = NotificationHandler { [weak self] in self?.performNotificationAction() }
+        let handler = NotificationHandler { [weak self] in
+            self?.performNotificationAction()
+        } onResume: { [weak self] id in
+            guard let self, let workload = self.snapshot?.workload(id) else { return }
+            self.resume(workload)
+        }
         notificationHandler = handler
         UNUserNotificationCenter.current().delegate = handler
     }
@@ -87,15 +89,26 @@ extension AppModel {
 final class NotificationHandler: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
     static let category = "slowdown"
     static let fix = "fix"
+    static let reliefCategory = "relief"
+    static let resume = "resume"
     private let onFix: @MainActor @Sendable () -> Void
+    private let onResume: @MainActor @Sendable (String) -> Void
 
-    init(onFix: @escaping @MainActor @Sendable () -> Void) {
+    init(onFix: @escaping @MainActor @Sendable () -> Void, onResume: @escaping @MainActor @Sendable (String) -> Void) {
         self.onFix = onFix
+        self.onResume = onResume
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard response.actionIdentifier == Self.fix else { return }
-        await onFix()
+        switch response.actionIdentifier {
+        case Self.fix:
+            await onFix()
+        case Self.resume:
+            guard let id = response.notification.request.content.userInfo["workload"] as? String else { return }
+            await onResume(id)
+        default:
+            break
+        }
     }
 
     /// Shows the banner even while the menu is open.
