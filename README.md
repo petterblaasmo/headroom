@@ -8,6 +8,7 @@
 <p align="center">
   <img alt="macOS 15 or later" src="https://img.shields.io/badge/macOS-15%2B-111111">
   <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-F05138">
+  <a href="https://github.com/petterblaasmo/headroom/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/petterblaasmo/headroom?color=111111"></a>
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-2E7D5B"></a>
 </p>
 
@@ -80,23 +81,36 @@ A project on the "Left alone" list is never held, paused or ended. More in [docs
 
 ## Install
 
-Requires macOS 15 or later and Xcode 16 (Swift 6). There is no prebuilt download yet.
+**[Download Headroom.dmg](https://github.com/petterblaasmo/headroom/releases/latest/download/Headroom.dmg)**, open it and drag Headroom to Applications. It needs macOS 15 or later and runs on Apple silicon and Intel. The app is signed with a Developer ID and notarised by Apple, so it opens without a warning.
+
+Headroom lives in the menu bar as a gauge that follows memory use, and says "Slow" while the Mac lags. Two optional steps:
+
+```sh
+# the command line tool
+mkdir -p ~/.local/bin && ln -sf /Applications/Headroom.app/Contents/Helpers/headroom ~/.local/bin/headroom
+
+# the build gate for Claude Code (also under Rules in the menu)
+headroom install-hook
+```
+
+The explanations and the Ask box use Claude through your Claude Code login; `headroom set-key` stores an Anthropic API key in the keychain instead. Without either, everything else still works.
+
+### From source
+
+Requires Xcode 16 or later (Swift 6).
 
 ```sh
 git clone https://github.com/petterblaasmo/headroom.git
 cd headroom
 scripts/bundle.sh --install   # builds, then installs ~/Applications/Headroom.app and ~/.local/bin/headroom
-headroom install-hook         # optional: add the build gate to Claude Code
 ```
-
-The app lives in the menu bar as a gauge that follows memory use, and says "Slow" while the Mac lags. The explanations and the Ask box use Claude through your Claude Code login; `headroom set-key` stores an Anthropic API key in the keychain instead. Without either, everything else still works.
 
 To remove it:
 
 ```sh
 headroom uninstall-hook
 pkill -x HeadroomApp
-rm -rf ~/Applications/Headroom.app ~/.local/bin/headroom ~/Library/Application\ Support/Headroom
+rm -rf /Applications/Headroom.app ~/Applications/Headroom.app ~/.local/bin/headroom ~/Library/Application\ Support/Headroom
 ```
 
 ## Command line
@@ -136,6 +150,7 @@ Headroom runs locally and has no telemetry. When you use the explanations or the
 | [Command line](docs/cli.md) | Every command with examples |
 | [Privacy](docs/privacy.md) | What stays on the Mac and what Claude sees |
 | [Contributing](CONTRIBUTING.md) | Building, testing and rendering screenshots |
+| [Releasing](docs/releasing.md) | How a signed, notarised release is made |
 
 ## Licence
 
