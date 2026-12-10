@@ -80,6 +80,14 @@ struct RulesView: View {
                 }
             }
 
+            if let updates = model.updates {
+                group("Headroom") {
+                    rule("Stay up to date", "New versions install themselves while the menu is closed and nothing is going on.") {
+                        LunSwitch(isOn: Binding { updates.isAutomatic } set: { updates.isAutomatic = $0 })
+                    }
+                }
+            }
+
             LeftAlone(model: model)
         }
     }

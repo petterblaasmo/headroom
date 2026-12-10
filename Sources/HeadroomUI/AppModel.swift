@@ -105,6 +105,11 @@ public final class AppModel {
     @ObservationIgnored var notifiedSlowdown: Date?
     @ObservationIgnored var notificationHandler: NotificationHandler?
 
+    /// New versions of Headroom; nil in a build made from source. The logic is in Updates.swift.
+    public var updates: Updates?
+    @ObservationIgnored var menuIsOpen = false
+    @ObservationIgnored var menuClosedAt: Date?
+
     private let monitor: Monitor
     private var loop: Task<Void, Never>?
     private let historyLength = 200
@@ -156,6 +161,7 @@ public final class AppModel {
         // Whatever an earlier run left frozen when it crashed or was killed runs again.
         if isBundled { PausedLedger.recover() }
         startNotifications()
+        noteUpdate()
         refreshMoments()
         loop = Task { [weak self] in
             while !Task.isCancelled {

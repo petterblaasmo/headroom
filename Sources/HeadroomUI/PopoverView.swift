@@ -68,7 +68,9 @@ public struct PopoverView: View {
         // A question left unanswered is a no.
         .onChange(of: model.page) { _, page in if page != .disk { model.confirmingAutoClean = false } }
         // Opening the menu again starts from the overview, unless something is still running on another page.
+        .onAppear { model.menuOpened() }
         .onDisappear {
+            model.menuClosed()
             model.confirmingAutoClean = false
             if model.cleaning == nil && !model.isAsking { model.page = .overview }
             model.openItem = nil
@@ -105,6 +107,13 @@ public struct PopoverView: View {
             }
             if let paused = model.pausedSummary() {
                 Notice(text: paused, answer: "Resume") { model.resumePaused() }
+            }
+            if let updates = model.updates {
+                switch updates.waiting {
+                case .downloaded(let version): Notice(text: "Headroom \(version) is ready", answer: "Restart") { updates.restart() }
+                case .found(let version): Notice(text: "Headroom \(version) is out", answer: "Update") { updates.check() }
+                case nil: EmptyView()
+                }
             }
             HStack(spacing: Lun.space1) {
                 AskField(model: model)
@@ -173,7 +182,7 @@ struct ActivityView: View {
                     Day(id: "Yesterday", entries: entries.filter { $0.event.at < today })].filter { !$0.entries.isEmpty }
         VStack(alignment: .leading, spacing: Lun.space4) {
             VStack(alignment: .leading, spacing: Lun.space1) {
-                Text(headline(entries.filter { $0.event.at >= today }.count))
+                Text(headline(entries.filter { $0.event.at >= today && $0.event.kind != .updated }.count))
                     .lunTitle()
                 Text("Everything Headroom did by itself, and why.")
                     .font(Lun.callout)
@@ -225,7 +234,7 @@ struct ActivityView: View {
                     .foregroundStyle(Lun.muted)
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
-                if event.kind != .freed {
+                if event.kind != .freed && event.kind != .updated {
                     let project = HeadroomSettings.project(in: event.subject)
                     if model.leavesAlone(project) {
                         Text("\(project) is left alone now")
@@ -250,6 +259,7 @@ struct ActivityView: View {
         case .freed: "trash"
         case .ended: "xmark"
         case .shutDown: "power"
+        case .updated: "arrow.down"
         }
     }
 }
@@ -518,6 +528,9 @@ struct SettingsMenu: View {
                     NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
                 }
                 Divider()
+                if let updates = model.updates {
+                    Button("Check for Updates…") { updates.check() }
+                }
                 Button("Quit Headroom") { NSApp.terminate(nil) }
             } label: {
                 IconLabel(symbol: "gearshape")

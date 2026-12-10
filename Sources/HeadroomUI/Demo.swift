@@ -241,7 +241,9 @@ extension Demo {
 
 extension AppModel {
     /// Loads the demo snapshot instead of measuring the real machine: slowing down, or `calm` an hour later.
-    public func loadDemo(calm: Bool = false, paused: Bool = false) {
+    public func loadDemo(calm: Bool = false, paused: Bool = false, update: Bool = false) {
+        updates = Updates(isAutomatic: true, setAutomatic: { _ in }, check: {}, restart: {})
+        if update { updates?.waiting = .downloaded("1.3.0") }
         recordsHistory = false
         moments = Demo.moments()
         tally = Demo.tally
