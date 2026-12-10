@@ -153,9 +153,9 @@ private let three: [(Int32, Double)] = [(1, 5), (2, 4), (3, 3)]
     @Test func holdsSayWhatWaits() {
         let now = Date()
         let one = Relief.Hold(id: "a", title: "shop", parts: "build", pids: [], bytes: 5 * gb, since: now)
-        #expect(one.sentence == "Its build held 5.0 GB and carries on when there is room.")
+        #expect(one.sentence == "The build in shop held 5.0 GB. It carries on when there is room.")
         let more = Relief.Hold(id: "a", title: "shop", parts: "build, 4 test browsers", pids: [], bytes: 6 * gb, since: now)
-        #expect(more.sentence == "Its build and 4 test browsers held 6.0 GB and carry on when there is room.")
+        #expect(more.sentence == "The build and 4 test browsers in shop held 6.0 GB. They carry on when there is room.")
     }
 
     @Test func theLedgerLetsGoWhatACrashLeftFrozen() throws {
@@ -184,8 +184,15 @@ private let three: [(Int32, Double)] = [(1, 5), (2, 4), (3, 3)]
         history.record(pause)
         history.record(HistoryEvent(at: now.addingTimeInterval(-40 * 86_400), kind: .hold, subject: "old", seconds: 30))
         #expect(history.events(since: now.addingTimeInterval(-3_600)) == [pause, freed])
+        // The day's tally counts each kind.
+        history.record(HistoryEvent(at: now.addingTimeInterval(-30), kind: .hold, subject: "shop", seconds: 40))
+        history.record(HistoryEvent(at: now.addingTimeInterval(-20), kind: .hold, subject: "shop", seconds: 20))
+        let tally = history.day(since: now.addingTimeInterval(-3_600), now: now).tally
+        #expect(tally == DayTally(buildsHeld: 2, heldSeconds: 60, pauses: 1, pausedSeconds: 95, freedBytes: 21 * gb))
+        #expect(!tally.isEmpty)
+        #expect(DayTally([]).isEmpty)
         history.prune(now: now)
-        #expect(history.events(since: .distantPast) == [pause, freed])
+        #expect(history.events(since: .distantPast).count == 4)
     }
 }
 
@@ -197,4 +204,25 @@ extension Run {
         }
         return Relief.Hold(id: "", title: "", parts: "", pids: [], bytes: 0, since: now)
     }
+}
+
+@Test func anEventSaysWhatWasDoneAndWhy() throws {
+    let at = Date(timeIntervalSince1970: 1_800_000_000)
+    let gb: UInt64 = 1_073_741_824
+    let hold = HistoryEvent(at: at, kind: .hold, subject: "shop · main", seconds: 480, note: "2 of 2 build slots are in use")
+    #expect(hold.who == "shop · main")
+    #expect(hold.what == "Build waited 8 min · 2 of 2 build slots are in use")
+    #expect(HistoryEvent(at: at, kind: .pause, subject: "shop", seconds: 180, bytes: 5 * gb, note: "memory was short").what
+        == "Paused for 3 min, held 5.0 GB · memory was short")
+    let freed = HistoryEvent(at: at, kind: .freed, subject: "2 finished worktrees", bytes: 21 * gb)
+    #expect(freed.who == "Disk")
+    #expect(freed.what == "Freed 21 GB · 2 finished worktrees")
+    // Events from before notes were kept have none.
+    #expect(HistoryEvent(at: at, kind: .hold, subject: "shop", seconds: 40).what == "Build waited 40 s")
+    // The note is kept with the event.
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("headroom-\(UUID().uuidString).sqlite")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let history = try #require(History(file: file))
+    history.record(hold)
+    #expect(history.events(since: at.addingTimeInterval(-1)) == [hold])
 }

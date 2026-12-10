@@ -100,3 +100,62 @@ private func stats(_ pressure: MemoryPressure, at timestamp: Date) -> SystemStat
                 cpuUser: 0.3, cpuSystem: 0.6, loadAverage: 70, diskReadPerSec: 0, diskWritePerSec: 0,
                 diskWrittenSinceBoot: 10 * gb, uptime: 86_400, diskFree: 500 * gb, diskTotal: 1_000 * gb)
 }
+
+/// A dev server nothing has used is ended, but only with the rule on and only after the time it gives.
+@MainActor
+@Test func endsAnUnusedServerOnlyWhenTheRuleSaysSo() async throws {
+    let server = try sleeper()
+    defer { server.terminate() }
+    let pid = server.processIdentifier
+    let model = AppModel()
+    model.recordsHistory = false
+    model.actsInTests = true
+    let cause = Cause(id: "server:/w", kind: .server, title: "Dev server", detail: "", anchorPID: pid, pids: [pid], repo: nil,
+                      agentName: nil, appPath: nil, footprint: gb, cpuPercent: 0, diskWritePerSec: 0, ports: [3000])
+    var snapshot = Snapshot(system: stats(.normal, at: Date(timeIntervalSince1970: 1_800_000_000)), causes: [cause], findings: [],
+                            topProcesses: [])
+    snapshot.workloads = Workloads.group([cause])
+    snapshot.workloads[0].quietFor = 3 * 3_600
+
+    model.considerServers(snapshot, enabled: false, after: 7_200)
+    model.considerServers(snapshot, enabled: true, after: 4 * 3_600)
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(server.isRunning)
+
+    model.considerServers(snapshot, enabled: true, after: 7_200)
+    for _ in 0..<40 where server.isRunning { try await Task.sleep(for: .milliseconds(50)) }
+    #expect(!server.isRunning)
+}
+
+/// A simulator nobody uses is shut down, but only with the rule on, only after the time it gives, and once.
+@MainActor
+@Test func shutsDownAnUnusedSimulatorOnlyWhenTheRuleSaysSo() async throws {
+    final class Asked: @unchecked Sendable {
+        private let lock = NSLock()
+        private var ids: [String] = []
+        func add(_ id: String) { lock.withLock { ids.append(id) } }
+        var all: [String] { lock.withLock { ids } }
+    }
+    let asked = Asked()
+    let model = AppModel()
+    model.recordsHistory = false
+    model.actsInTests = true
+    model.shutSimulator = { asked.add($0); return true }
+    func simulator(_ id: String, apps: Int) -> Cause {
+        Cause(id: "sim:\(id)", kind: .simulator, title: id, detail: "", anchorPID: 1, pids: [1], repo: nil, agentName: nil,
+              appPath: nil, footprint: 3 * gb, cpuPercent: 0, diskWritePerSec: 0, clients: apps, quietFor: apps > 0 ? 0 : 5 * 3_600)
+    }
+    let snapshot = Snapshot(system: stats(.normal, at: Date(timeIntervalSince1970: 1_800_000_000)),
+                            causes: [simulator("LEFT", apps: 0), simulator("USED", apps: 1)], findings: [], topProcesses: [])
+
+    model.considerSimulators(snapshot, enabled: false, after: 14_400)
+    model.considerSimulators(snapshot, enabled: true, after: 8 * 3_600)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(asked.all.isEmpty)
+
+    model.considerSimulators(snapshot, enabled: true, after: 14_400)
+    model.considerSimulators(snapshot, enabled: true, after: 14_400)
+    for _ in 0..<40 where asked.all.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(asked.all == ["LEFT"])
+}
