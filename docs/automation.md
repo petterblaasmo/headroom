@@ -1,0 +1,37 @@
+# Automation
+
+Headroom acts by the rules on its Rules page and no others. Each can be changed or switched off there, and everything it does is listed on the Activity page with what it did, to whom, for how long and why.
+
+<p align="center"><img src="images/rules-light.png" width="340" alt="The Rules page"></p>
+
+| Rule | Default | Options | Setting |
+|---|---|---|---|
+| Make builds take turns | on | 1 to 6 at once (2) | `gateEnabled`, `maxConcurrentBuilds` |
+| Longest wait for a build | 8 min | 1, 2, 4, 8 min | `maxWaitSeconds` |
+| Pause work when memory runs short | on | | `autoRelief` |
+| Longest pause | 5 min | 1, 2, 5, 10 min | `longestPauseSeconds` |
+| End servers nobody uses | off | after 30 min to 8 h (2 h) | `autoEndServers`, `endServersAfterSeconds` |
+| Shut down simulators nobody uses | off | after 1 h to 1 d (4 h) | `autoShutSimulators`, `shutSimulatorsAfterSeconds` |
+| Clean up every day | off | | `autoClean` |
+| Left alone | empty | project names | `exempt` |
+
+The settings live in `~/Library/Application Support/Headroom/settings.json`. The app and the command line tool read the same file.
+
+## What each rule will not do
+
+- **Pausing** never touches an agent, only what it runs, and never a dev server unless you press Pause yourself.
+- **Ending servers** only applies to checkouts with no agent in them, and only to servers whose ports Headroom can see.
+- **Shutting a simulator down** keeps what is installed in it.
+- **A project that is left alone** is never held in line, paused or ended. The quickest way to add one is "Never do this to …" under a row on the Activity page.
+
+## The daily clean
+
+Off until you switch it on, and the question it asks first shows what the first run would take.
+
+| Kind | Removed when |
+|---|---|
+| Worktree | Its pull request is merged or closed (or its HEAD is already in the main branch), it has no uncommitted changes, nothing has used it for 3 days, and no process works in it. Removed with `git worktree remove`, never `--force`; the branch stays. |
+| Build output (`.build`, `node_modules`, `.next`…) | git still ignores the folder and tracks nothing inside it |
+| Caches | Unused for a week |
+
+Anything used in the last day, or with a process in it, is kept. Sizes are what deleting frees: APFS clones and hard links shared with other files do not count.
