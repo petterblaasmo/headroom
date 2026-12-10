@@ -1,0 +1,56 @@
+# How it works
+
+Headroom is a Swift package with four parts.
+
+| Target | What it is |
+|---|---|
+| `HeadroomCore` | Sampling, grouping, rules, history, the build gate and the disk scan. Foundation only. |
+| `HeadroomUI` | The menu, as SwiftUI views over one observable `AppModel`. |
+| `HeadroomApp` | The menu bar app, and the offscreen renderer used for screenshots. |
+| `headroom` | The command line tool, the Claude Code hook and the MCP server. Links only `HeadroomCore`, so it starts fast. |
+
+## From processes to causes
+
+```
+libproc sample ──► Attribution ──► Causes ──► Workloads ──► the menu
+   every 2 s        (grouping)      │            │
+                                    ▼            ▼
+                                Detectors     Relief (pause, resume)
+                                (findings)
+```
+
+1. **Sample.** `Monitor` reads every process through `libproc`: footprint, CPU time, disk writes, parent, and the process that answers for it. Counters become rates between two samples.
+2. **Group.** `Attribution` walks each process's ancestors and files it under the thing a person would name:
+
+   | Cause | How it is recognised |
+   |---|---|
+   | Build | A build driver (`swift-build`, `xcodebuild`, `cargo`, `next build`…) or a compiler above it |
+   | Language server | `sourcekit-lsp`, `tsserver`, `rust-analyzer`… |
+   | Test browser | A headless Chrome, or anything from Playwright's or Puppeteer's folders |
+   | Dev server | `next dev`, `vite`, `npm run dev` and what they fork, one per checkout |
+   | Agent | `claude`, `codex`, `gemini`, `aider`… and the shells it runs |
+   | Simulator | Everything under one `launchd_sim`, named from the device's `device.plist` |
+   | App | The outermost `.app` bundle of the process that answers for it |
+   | macOS | Root-owned processes and anything under `/System` or `/usr` |
+
+3. **Gather.** `Workloads` joins causes per checkout or agent session: the agent, its builds, its test browsers and the dev servers in the same folder become "my-app · feat/search".
+4. **Judge.** `Detectors` are plain rules over the figures: swapping, memory pressure, too many builds at once, a process stuck on a core for hours, a full disk. They decide *that* something is wrong. Claude is asked only for *why*, and never decides what gets paused.
+
+## When the Mac counts as slow
+
+A slowdown starts when, over the last minute, memory pressure was raised for at least half the samples, or swap traffic averaged 20 MB/s. It ends when neither holds. Slow minutes are stored, joined into moments, and shown on the Activity page with the reason Claude gave at the time.
+
+## Which dev servers and simulators count as unused
+
+- **Dev server:** Headroom reads the TCP ports its processes listen on and the connections open to them. A browser tab holds a connection for as long as the page is open. Ten minutes with nothing connected and under 5 % of a core makes it idle. Where no port can be seen, it takes an hour.
+- **Simulator:** in use while the apps installed in it use at least 1 % of a core together. An app that is merely left open does not count. Ten minutes without that makes it unused.
+
+## Making room
+
+When memory stays short for 18 seconds while agents work, `Relief` freezes the builds and test browsers of the heaviest one with `SIGSTOP`. The agent itself keeps running and waits for its command. After 30 seconds of calm the work is resumed, one workload at a time; if that brings the strain back, the calm it asks for next time doubles, up to four minutes. Nothing stays frozen longer than five minutes, and work holding less than 1 GB is not worth freezing.
+
+The frozen process ids are written to `paused.json`. If the app dies, the next launch resumes them.
+
+## History
+
+One row a minute goes into `~/Library/Application Support/Headroom/history.sqlite`: the system figures, the findings and the biggest causes. Everything Headroom did by itself is stored beside it. Rows are pruned after 14 days. The Ask box answers from this.
