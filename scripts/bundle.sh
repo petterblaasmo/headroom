@@ -25,9 +25,11 @@ swift build -c release -j "$JOBS" ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"} --product 
 BIN="$(swift build -c release ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"} --show-bin-path)"
 
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources"
 cp "$BIN/HeadroomApp" "$APP/Contents/MacOS/HeadroomApp"
 cp "$BIN/headroom" "$APP/Contents/Helpers/headroom"
+# Compiled by scripts/icon.sh, so a build needs no newer Xcode than the code does.
+cp Resources/AppIcon.icns Resources/Assets.car "$APP/Contents/Resources/"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -38,6 +40,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>Headroom</string>
   <key>CFBundleIdentifier</key><string>com.petterblaasmo.headroom</string>
   <key>CFBundleExecutable</key><string>HeadroomApp</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleIconName</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${SHORT}</string>
   <key>CFBundleVersion</key><string>${BUILD}</string>

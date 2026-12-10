@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/icon-dark.png">
+    <img src="docs/images/icon-light.png" width="112" alt="Headroom’s icon: an H whose crossbar is how full the memory is">
+  </picture>
+</p>
+
 <h1 align="center">Headroom</h1>
 
 <p align="center">

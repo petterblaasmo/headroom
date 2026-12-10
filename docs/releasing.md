@@ -14,7 +14,7 @@ scripts/release.sh 1.2.0 --publish   # the same, then tags v1.2.0 on main and pu
 | Build | `scripts/bundle.sh` for arm64 and x86_64, with the version from the command line |
 | Sign | Developer ID, the hardened runtime and a timestamp, on the app and on the command line tool inside it |
 | Notarise the app | `notarytool submit --wait`, then the ticket is stapled to the app |
-| Package | `Headroom.zip`, and `Headroom.dmg` with a link to Applications |
+| Package | `Headroom.zip`, and `Headroom.dmg` with a link to Applications and the app's icon on the volume |
 | Notarise the image | The image is signed, notarised and stapled too |
 | Check | `codesign --verify`, `spctl --assess` on both, and `SHA256SUMS` |
 | Publish (`--publish`) | Only from a clean checkout of `origin/main`: `gh release create v1.2.0` with generated notes |

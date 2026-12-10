@@ -26,6 +26,10 @@ APP="$(swift build --show-bin-path)/HeadroomApp"
 
 Pages: `processes`, `activity`, `system`, `rules`, `disk`, `ask`.
 
+## The icon
+
+An H: the crossbar is how full the memory is, and the space above it is the headroom. The source is `Resources/AppIcon.icon` (opens in Icon Composer). After a change, run `scripts/icon.sh` (Xcode 26 or later) and commit the compiled files with it.
+
 ## Where things go
 
 | Change | Place |
