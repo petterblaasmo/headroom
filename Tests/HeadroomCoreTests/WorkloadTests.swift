@@ -278,14 +278,14 @@ private func snapshot(_ causes: [Cause]) -> Snapshot {
 @Test func aServersLineSaysWhereItAnswersHowLongItHasRunAndWhoIsConnected() {
     var work = Workload(id: "work:/w", title: "shop", footprint: gb, cpuPercent: 0, serverIDs: ["server:/w"], ports: [3000],
                         clients: 2, serverAge: 2 * 86_400 + 9 * 3_600)
-    #expect(work.serverLine == "port 3000 · up 2 d 9 h · 2 connected")
+    #expect(work.serverLine == "2 connected · port 3000 · up 2 d 9 h")
     work.clients = 0
-    #expect(work.serverLine == "port 3000 · up 2 d 9 h · nothing connected")
+    #expect(work.serverLine == "Nothing connected · port 3000 · up 2 d 9 h")
     work.quietFor = 7_200
-    #expect(work.serverLine == "port 3000 · up 2 d 9 h · idle for 2 h")
+    #expect(work.serverLine == "Idle for 2 h · port 3000 · up 2 d 9 h")
     work.ports = []
     work.serverAge = 20
-    #expect(work.serverLine == "idle for 2 h")
+    #expect(work.serverLine == "Idle for 2 h")
     #expect(HistoryEvent(at: Date(), kind: .ended, subject: "shop", seconds: 7_200, bytes: gb, note: "nothing connected for 2 h").what
         == "Dev server ended, held 1.0 GB · nothing connected for 2 h")
     var settings = HeadroomSettings()

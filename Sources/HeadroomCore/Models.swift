@@ -185,13 +185,18 @@ public struct Cause: Codable, Sendable, Identifiable, Hashable {
     /// as long as it is open, so none means nobody is looking at what it serves.
     /// For a simulator: the installed apps in use in it; an app that is open and does nothing is not.
     public var clients: Int
-    /// For a server: how long it has been running, in seconds. For a simulator: since it was booted.
+    /// For a server: how long it has been running, in seconds. For a simulator: since it was booted. For an
+    /// app: since it was opened.
     public var age: TimeInterval
+    /// Its heaviest processes, heaviest first.
+    public var parts: [ProcessPart]
     /// For a simulator: seconds since an app in it last did anything, for as long as this monitor has watched.
     public var quietFor: TimeInterval
 
     public init(id: String, kind: CauseKind, title: String, detail: String, anchorPID: Int32, pids: [Int32], repo: RepoInfo?, agentName: String?, appPath: String?, footprint: UInt64, cpuPercent: Double, diskWritePerSec: Double,
-                agentPID: Int32? = nil, directory: String? = nil, taskPIDs: [Int32] = [], ports: [Int] = [], clients: Int = 0, age: TimeInterval = 0, quietFor: TimeInterval = 0) {
+                agentPID: Int32? = nil, directory: String? = nil, taskPIDs: [Int32] = [], ports: [Int] = [], clients: Int = 0, age: TimeInterval = 0, quietFor: TimeInterval = 0,
+                parts: [ProcessPart] = []) {
+        self.parts = parts
         self.quietFor = quietFor
         self.agentPID = agentPID
         self.directory = directory
@@ -214,10 +219,11 @@ public struct Cause: Codable, Sendable, Identifiable, Hashable {
     }
 
     public var processCount: Int { pids.count }
-    /// For a simulator: "Booted 2 d ago · unused for 3 h", or the apps open in it.
+    /// For a simulator: "Unused for 3 h · booted 2 d ago", or the apps open in it. What matters comes first,
+    /// since a narrow row cuts the end off.
     public var simulatorLine: String {
-        let up = age >= 60 ? "Booted \(Format.duration(age)) ago" : "Just booted"
-        return "\(up) · \(clients == 0 && quietFor >= 60 ? "unused for \(Format.minutes(quietFor))" : detail.prefix(1).lowercased() + detail.dropFirst())"
+        let use = clients == 0 && quietFor >= 60 ? "Unused for \(Format.minutes(quietFor))" : detail
+        return [use, age >= 60 ? "booted \(Format.duration(age)) ago" : "just booted"].filter { !$0.isEmpty }.joined(separator: " · ")
     }
     /// For a simulator: the device's identifier, as `simctl` wants it.
     public var simulatorID: String? { kind == .simulator && id.hasPrefix("sim:") ? String(id.dropFirst(4)) : nil }

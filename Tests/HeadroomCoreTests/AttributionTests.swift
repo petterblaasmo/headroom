@@ -205,7 +205,7 @@ private func simulatorTree(app: Bool, cpu: Double = 0.3) -> [ProcessSample] {
     #expect(snapshot.simulators.count == 3)
     #expect(snapshot.unusedSimulators().map(\.id) == ["sim:left"])
     #expect(snapshot.unusedSimulators(after: 14_400).isEmpty)
-    #expect(snapshot.causes[0].simulatorLine == "Just booted · unused for 2 h")
+    #expect(snapshot.causes[0].simulatorLine == "Unused for 2 h · just booted")
     #expect(HistoryEvent(at: Date(), kind: .shutDown, subject: "iPhone 17 simulator", seconds: 7_200, bytes: 3 * gb,
                          note: "unused for 2 h").what == "Shut down, held 3.0 GB · unused for 2 h")
 }

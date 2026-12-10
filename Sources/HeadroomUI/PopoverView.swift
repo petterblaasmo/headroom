@@ -32,9 +32,9 @@ public struct PopoverView: View {
             case .activity:
                 Tabs(model: model)
                 ActivityView(model: model)
-            case .servers:
+            case .processes:
                 Tabs(model: model)
-                ServersView(model: model)
+                ProcessesView(model: model)
             case .system:
                 Tabs(model: model)
                 SystemView(model: model)
@@ -71,6 +71,7 @@ public struct PopoverView: View {
         .onDisappear {
             model.confirmingAutoClean = false
             if model.cleaning == nil && !model.isAsking { model.page = .overview }
+            model.openItem = nil
         }
         // The copy is English; keep dates and numbers from switching to the system language.
         .environment(\.locale, Locale(identifier: "en_GB"))
@@ -150,7 +151,7 @@ public struct PopoverView: View {
 struct Tabs: View {
     @Bindable var model: AppModel
 
-    static let all: [(page: AppModel.Page, name: String)] = [(.overview, "Now"), (.activity, "Activity"), (.servers, "Servers"), (.system, "System"), (.rules, "Rules")]
+    static let all: [(page: AppModel.Page, name: String)] = [(.overview, "Now"), (.processes, "Processes"), (.activity, "Activity"), (.system, "System"), (.rules, "Rules")]
 
     var body: some View {
         HStack(spacing: Lun.space1) {
@@ -160,7 +161,8 @@ struct Tabs: View {
                     .buttonStyle(.plain)
                     .font(Lun.calloutLabel)
                     .foregroundStyle(chosen ? Lun.ink : Lun.muted)
-                    .padding(.horizontal, 10)
+                    .fixedSize()
+                    .padding(.horizontal, 9)
                     .frame(height: 24)
                     .background(chosen ? Lun.wash : .clear, in: Capsule())
                     .contentShape(Capsule())

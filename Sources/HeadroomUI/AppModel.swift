@@ -58,8 +58,12 @@ public final class AppModel {
     public private(set) var gateState = BuildGate.State()
     public private(set) var hookInstalled = false
 
-    public enum Page: Sendable { case overview, activity, servers, system, rules, disk, ask }
+    public enum Page: Sendable { case overview, processes, activity, system, rules, disk, ask }
     public var page = Page.overview
+    /// The list of everything running: which rows, in what order, and the one that is open.
+    public var runningFilter = RunningFilter.all
+    public var runningSort = RunningSort.memory
+    public var openItem: String?
     // Disk janitor state; the logic is in AppModel+Disk.swift.
     public internal(set) var diskReport = DiskReport.load()
     public internal(set) var scanProgress: ScanProgress?
