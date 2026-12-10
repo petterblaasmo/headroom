@@ -83,12 +83,13 @@ Everything automatic is listed on the Rules page, can be switched off, and is wr
 | End servers nobody uses | off | Dev servers with nothing connected for 2 hours are ended |
 | Shut down simulators nobody uses | off | Simulators unused for 4 hours are shut down |
 | Clean up every day | off | Removes what a fresh disk scan marks safe |
+| Stay up to date | on | A new version is fetched, verified and installed while the menu is closed and nothing is going on |
 
 A project on the "Left alone" list is never held, paused or ended. More in [docs/automation.md](docs/automation.md).
 
 ## Install
 
-**[Download Headroom.dmg](https://github.com/petterblaasmo/headroom/releases/latest/download/Headroom.dmg)**, open it and drag Headroom to Applications. It needs macOS 15 or later and runs on Apple silicon and Intel. The app is signed with a Developer ID and notarised by Apple, so it opens without a warning.
+**[Download Headroom.dmg](https://github.com/petterblaasmo/headroom/releases/latest/download/Headroom.dmg)**, open it and drag Headroom to Applications. It needs macOS 15 or later and runs on Apple silicon and Intel. The app is signed with a Developer ID and notarised by Apple, so it opens without a warning. After that it keeps itself up to date; version 0.1.0 is the one exception and has to be replaced by hand.
 
 Headroom lives in the menu bar as an H whose crossbar rises as memory fills, and says "Slow" while the Mac lags. Two optional steps:
 
@@ -112,12 +113,15 @@ cd headroom
 scripts/bundle.sh --install   # builds, then installs ~/Applications/Headroom.app and ~/.local/bin/headroom
 ```
 
+A build from source does not update itself: `git pull` and run the script again.
+
 To remove it:
 
 ```sh
 headroom uninstall-hook
 pkill -x HeadroomApp
 rm -rf /Applications/Headroom.app ~/Applications/Headroom.app ~/.local/bin/headroom ~/Library/Application\ Support/Headroom
+defaults delete com.petterblaasmo.headroom
 ```
 
 ## Command line
@@ -145,7 +149,7 @@ The full reference is in [docs/cli.md](docs/cli.md).
 
 ## Privacy
 
-Headroom runs locally and has no telemetry. When you use the explanations or the Ask box, Claude receives process, project and branch names with their figures. Disk scans reach Claude as short references without file paths. History stays in `~/Library/Application Support/Headroom/` and is pruned after 14 days. Details in [docs/privacy.md](docs/privacy.md).
+Headroom runs locally and has no telemetry. Once a day it asks GitHub whether there is a new version, unless you switch that off. When you use the explanations or the Ask box, Claude receives process, project and branch names with their figures. Disk scans reach Claude as short references without file paths. History stays in `~/Library/Application Support/Headroom/` and is pruned after 14 days. Details in [docs/privacy.md](docs/privacy.md).
 
 ## Documentation
 

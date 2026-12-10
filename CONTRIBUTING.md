@@ -21,6 +21,7 @@ The app can draw its menu to a PNG without opening a window. `--demo` uses made-
 APP="$(swift build --show-bin-path)/HeadroomApp"
 "$APP" --render now.png --demo                    # short of memory
 "$APP" --render calm.png --demo --calm --dark     # calm, dark
+"$APP" --render update.png --demo --calm --update # a new version is ready
 "$APP" --render list.png --demo --page processes --filter apps --open
 ```
 

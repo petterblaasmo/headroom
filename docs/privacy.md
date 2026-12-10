@@ -1,6 +1,6 @@
 # Privacy
 
-Headroom has no telemetry and no account. It talks to one service, and only when asked to explain something.
+Headroom has no telemetry and no account. It talks to Claude when asked to explain something, and to GitHub to see whether there is a new version.
 
 ## What stays on the Mac
 
@@ -25,6 +25,10 @@ An Anthropic API key, if you set one, is in the macOS keychain.
 | Clean-up advice (`headroom disk --advise`, or in the app) | The scan's items as short references with sizes and ages. No file paths. |
 
 Requests go through your Claude Code login, or straight to the Anthropic API with your key. "Explain Slowdowns Automatically" in the settings menu switches the automatic ones off. Without Claude Code and without a key nothing is sent at all, and everything except the explanations keeps working.
+
+## What GitHub sees
+
+Once a day the app fetches a small file from this repository's newest release, and the new version if there is one. The request carries nothing about you or your Mac beyond what any download does: an address and the app's version. Switch off "Stay up to date" on the Rules page and it is never sent. A build from source never sends it.
 
 ## What it reads
 
