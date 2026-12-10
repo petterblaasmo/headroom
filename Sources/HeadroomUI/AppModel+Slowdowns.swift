@@ -19,7 +19,7 @@ extension AppModel {
         }
     }
 
-    /// Reads today's moments and memory line from the history.
+    /// Reads today's moments and what Headroom did from the history.
     public func refreshMoments() {
         reloadToday()
     }
@@ -31,9 +31,11 @@ extension AppModel {
         Task.detached(priority: .utility) { [self] in
             work?(history)
             let day = history.day(since: since)
+            let activity = history.events(since: since.addingTimeInterval(-86_400))
             await MainActor.run {
                 self.moments = day.moments
-                self.dayLine = day.line
+                self.tally = day.tally
+                self.activity = activity
             }
         }
     }

@@ -132,7 +132,8 @@ public enum Detectors {
             [SuggestedAction(kind: .quitApp, causeID: cause.id, label: "Quit \(cause.title)")]
         case .other:
             [SuggestedAction(kind: .terminate, causeID: cause.id, label: "End \(cause.title)")]
-        case .system:
+        case .system, .simulator:
+            // A simulator is shut down through simctl, which the menu offers by itself.
             []
         }
     }

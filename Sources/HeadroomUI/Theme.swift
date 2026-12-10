@@ -35,12 +35,14 @@ enum Lun {
     /// colour-blind readers too, in both appearances; the legend names each one.
     static let series = [dynamic(0x4A90F5, 0x5A9CF7), dynamic(0x35B57E, 0x35B57E), dynamic(0x7A3FE6, 0x8D58EE),
                          dynamic(0xDD2A5F, 0xE23D6B)]
-    /// Memory in use that belongs to none of the named holders.
+    /// The apps and processes too small to name, counted together.
     static let rest = dynamic(0xB4B4B4, 0x7A7A7A)
+    /// macOS itself, beside `rest`: far enough from it and from the bar's empty end to tell all three apart.
+    static let system = dynamic(0x7E7E7E, 0xA8A8A8)
 
     // Type: San Francisco at the Mac's own sizes. Weight before size.
     /// The one number the menu is about.
-    static let hero = Font.system(size: 34, weight: .semibold)
+    static let hero = Font.system(size: 26, weight: .semibold)
     static let title2 = Font.system(size: 17, weight: .semibold)
     static let title3 = Font.system(size: 15, weight: .medium)
     static let button = Font.system(size: 13, weight: .medium)
