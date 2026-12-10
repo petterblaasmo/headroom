@@ -36,10 +36,7 @@ public enum Detectors {
                 detail += " The kernel is using \(Format.percent(system.cpuSystem)) of the CPU moving memory around."
             }
             // Never suggest quitting the app that hosts coding agents (T3 Code, a terminal): that kills their work.
-            let byPID = Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
-            let hostIDs = Set(causes.filter { $0.kind == .agent }.compactMap { agent in
-                byPID[agent.anchorPID].flatMap { causeByPID[$0.ppid]?.id }
-            })
+            let hostIDs = Attribution.agentHostIDs(causes: causes, processes: processes)
             let heaviest = causes.filter { $0.isControllable && !hostIDs.contains($0.id) }.prefix(3)
             // When builds are the problem, the build-storm finding carries the actions.
             let actions = builds.count >= thresholds.maxConcurrentBuilds ? [] : heaviest.prefix(1).flatMap { pauseOrQuit($0) }
@@ -58,7 +55,7 @@ public enum Detectors {
             let severity: Severity = builds.count > thresholds.maxConcurrentBuilds || system.pressure != .normal ? .critical : .warning
             let who = fromAgents > 0 ? " \(fromAgents) were started by coding agents." : ""
             // Suggest pausing the youngest builds and letting the oldest finish.
-            let pausable = builds.sorted { $0.anchorPID > $1.anchorPID }.prefix(builds.count - 1)
+            let pausable = builds.sorted { $0.anchorPID > $1.anchorPID }.prefix(max(0, builds.count - 1))
             findings.append(Finding(
                 id: "build-storm", severity: severity,
                 title: "\(builds.count) builds running at once",
@@ -129,13 +126,14 @@ public enum Detectors {
 
     static func pauseOrQuit(_ cause: Cause) -> [SuggestedAction] {
         switch cause.kind {
-        case .build, .languageServer, .agent:
+        case .build, .languageServer, .agent, .browser, .server:
             [SuggestedAction(kind: .pause, causeID: cause.id, label: "Pause \(cause.title)")]
         case .app:
             [SuggestedAction(kind: .quitApp, causeID: cause.id, label: "Quit \(cause.title)")]
         case .other:
             [SuggestedAction(kind: .terminate, causeID: cause.id, label: "End \(cause.title)")]
-        case .system:
+        case .system, .simulator:
+            // A simulator is shut down through simctl, which the menu offers by itself.
             []
         }
     }

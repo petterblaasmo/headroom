@@ -1,0 +1,53 @@
+# Build gate
+
+Several agents starting a cold build at the same moment is what fills a Mac. The gate makes those builds take turns.
+
+## Setup
+
+```sh
+headroom install-hook     # adds a PreToolUse hook for the Bash tool to Claude Code's settings.json
+headroom uninstall-hook   # removes it and leaves everything else in the file as it was
+```
+
+The hook runs `headroom gate` before each shell command an agent starts. Commands that are not heavy builds pass straight through.
+
+## What counts as a heavy build
+
+Matched per shell segment, so `cd app && swift build 2>&1 | tail` counts.
+
+| Tool | Commands |
+|---|---|
+| Swift | `swift build`, `swift test`, `swift run`, `swift-build` |
+| Xcode | `xcodebuild`, except `-list`, `-showBuildSettings` and `-version` |
+| Rust | `cargo build`, `test`, `run`, `check`, `clippy` |
+| JavaScript | `npm`, `pnpm`, `yarn` or `bun` with `build` or `run build`; `next`, `vite`, `astro` or `nuxt` with `build` |
+| Scripts | Anything named `build.sh` |
+
+## What happens to one
+
+| Situation | Result |
+|---|---|
+| A slot is free | The build starts and takes the slot |
+| All slots are taken | The build waits. The menu lists it with a **Run now** button |
+| A slot frees up | A waiting build starts, and the agent is told how long it waited and why |
+| The longest wait runs out (default 8 minutes) | The command is refused with the reason, and the agent can run it again |
+| The project is on the "Left alone" list | The build is never held |
+| Headroom is not installed any more | The hook exits 0 and the build runs |
+
+## Controls
+
+| Where | What |
+|---|---|
+| Rules page | Switch the gate on or off, builds at once (1 to 6), longest wait (1 to 8 minutes) |
+| `headroom gate-status` | Slots, builds starting, builds waiting |
+| `headroom gate-pass <project>` | Let that project's waiting builds start now |
+| `headroom gate-pass --all` | Let every waiting build start now |
+| `HEADROOM_GATE=off` in the environment | Skip the gate for that command |
+
+## For agents
+
+`headroom mcp` is an MCP server over stdio with one tool, `machine_status`. It returns memory, swap, processor and disk pressure, what is causing it, and how many build slots are free, so an agent can check before it starts something heavy.
+
+```json
+{ "mcpServers": { "headroom": { "command": "headroom", "args": ["mcp"] } } }
+```

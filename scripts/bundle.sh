@@ -37,8 +37,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --sign - --timestamp=none "$APP/Contents/Helpers/headroom"
-codesign --force --sign - --timestamp=none "$APP"
+# Ad-hoc by default. An ad-hoc signature changes with every build, so macOS asks again for access to
+# ~/Documents after each reinstall; SIGN_IDENTITY="Developer ID Application: …" keeps the grant.
+IDENTITY="${SIGN_IDENTITY:--}"
+codesign --force --sign "$IDENTITY" --timestamp=none "$APP/Contents/Helpers/headroom"
+codesign --force --sign "$IDENTITY" --timestamp=none "$APP"
 echo "Built $APP"
 
 if [[ "${1:-}" == "--install" ]]; then
