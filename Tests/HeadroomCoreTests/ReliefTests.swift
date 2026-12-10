@@ -205,3 +205,24 @@ extension Run {
         return Relief.Hold(id: "", title: "", parts: "", pids: [], bytes: 0, since: now)
     }
 }
+
+@Test func anEventSaysWhatWasDoneAndWhy() throws {
+    let at = Date(timeIntervalSince1970: 1_800_000_000)
+    let gb: UInt64 = 1_073_741_824
+    let hold = HistoryEvent(at: at, kind: .hold, subject: "shop · main", seconds: 480, note: "2 of 2 build slots are in use")
+    #expect(hold.who == "shop · main")
+    #expect(hold.what == "Build waited 8 min · 2 of 2 build slots are in use")
+    #expect(HistoryEvent(at: at, kind: .pause, subject: "shop", seconds: 180, bytes: 5 * gb, note: "memory was short").what
+        == "Paused for 3 min, held 5.0 GB · memory was short")
+    let freed = HistoryEvent(at: at, kind: .freed, subject: "2 finished worktrees", bytes: 21 * gb)
+    #expect(freed.who == "Disk")
+    #expect(freed.what == "Freed 21 GB · 2 finished worktrees")
+    // Events from before notes were kept have none.
+    #expect(HistoryEvent(at: at, kind: .hold, subject: "shop", seconds: 40).what == "Build waited 40 s")
+    // The note is kept with the event.
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("headroom-\(UUID().uuidString).sqlite")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let history = try #require(History(file: file))
+    history.record(hold)
+    #expect(history.events(since: at.addingTimeInterval(-1)) == [hold])
+}

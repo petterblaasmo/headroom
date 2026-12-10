@@ -161,6 +161,84 @@ private func snapshot(_ causes: [Cause]) -> Snapshot {
     #expect(work.leftoverIDs.isEmpty)
 }
 
+@Test func aServerWhosePortsAreKnownIsALeftoverAfterTenMinutesWithNobodyConnected() {
+    var work = Workload(id: "work:/w", title: "shop", footprint: gb, cpuPercent: 0, serverIDs: ["server:/w"], ports: [3000])
+    work.quietFor = 9 * 60
+    #expect(work.leftoverIDs.isEmpty)
+    work.quietFor = 10 * 60
+    #expect(work.leftoverIDs == ["server:/w"])
+    #expect(work.summary() == "Idle for 10 min · port 3000")
+    #expect(work.summary(pausedFor: 40) == "Paused 40 s ago · dev server")
+    // Without a port to look at, only the CPU says whether it is used, and that takes an hour to trust.
+    work.ports = []
+    #expect(work.leftoverIDs.isEmpty)
+    work.serverIDs = ["server:/w", "server:/x"]
+    work.ports = [3000, 3001]
+    #expect(work.summary() == "Idle for 10 min · 2 dev servers")
+}
+
+@Test func aPageOpenOnAServerKeepsItFromGoingQuiet() {
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    var lastBusy: [String: Date] = [:]
+    var server = Workload(id: "work:/w", title: "shop", footprint: gb, cpuPercent: 0.1, serverIDs: ["server:/w"], ports: [3000], clients: 1)
+    _ = Workloads.timed([server], lastBusy: &lastBusy, now: start)
+    var timed = Workloads.timed([server], lastBusy: &lastBusy, now: start.addingTimeInterval(7_200))
+    #expect(timed[0].quietFor == 0)
+    #expect(timed[0].leftoverIDs.isEmpty)
+    // The tab is closed: from then on the clock runs.
+    server.clients = 0
+    timed = Workloads.timed([server], lastBusy: &lastBusy, now: start.addingTimeInterval(7_500))
+    #expect(timed[0].quietFor == 300)
+    timed = Workloads.timed([server], lastBusy: &lastBusy, now: start.addingTimeInterval(7_800))
+    #expect(timed[0].leftoverIDs == ["server:/w"])
+}
+
+@Test func aWorkloadCarriesThePortsAndClientsOfItsServers() {
+    func server(_ root: String, ports: [Int], clients: Int) -> Cause {
+        Cause(id: "server:\(root)", kind: .server, title: "Dev server", detail: "", anchorPID: 1, pids: [1],
+              repo: RepoInfo(root: root, project: "shop", branch: "main", isWorktree: false), agentName: nil, appPath: nil,
+              footprint: gb, cpuPercent: 0, diskWritePerSec: 0, ports: ports, clients: clients)
+    }
+    let workloads = Workloads.group([server("/a", ports: [3001, 3000], clients: 2), server("/b", ports: [], clients: 0)])
+    #expect(workloads.first { $0.id == "work:/a" }?.ports == [3000, 3001])
+    #expect(workloads.first { $0.id == "work:/b" }?.ports == [])
+    #expect(workloads.first { $0.id == "work:/a" }?.clients == 2)
+    #expect(workloads.first { $0.id == "work:/b" }?.clients == 0)
+}
+
+/// The real thing: this process listens, connects to itself and looks itself up.
+@Test func aListeningPortAndTheConnectionsToItAreFound() throws {
+    let listener = socket(AF_INET, SOCK_STREAM, 0)
+    defer { close(listener) }
+    var address = sockaddr_in()
+    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_addr.s_addr = inet_addr("127.0.0.1")
+    let size = socklen_t(MemoryLayout<sockaddr_in>.size)
+    let bound = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, size) } }
+    try #require(bound == 0 && listen(listener, 4) == 0)
+    var length = size
+    _ = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(listener, $0, &length) } }
+    let port = Int(UInt16(bigEndian: address.sin_port))
+
+    var sockets = Sys.tcpSockets(getpid())
+    #expect(sockets.listening.contains(port))
+    #expect(!sockets.connected.contains(port))
+
+    let client = socket(AF_INET, SOCK_STREAM, 0)
+    defer { close(client) }
+    let connected = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(client, $0, size) } }
+    try #require(connected == 0)
+    let accepted = accept(listener, nil, nil)
+    defer { close(accepted) }
+    try #require(accepted >= 0)
+
+    sockets = Sys.tcpSockets(getpid())
+    // The accepted end has the listening port as its own; the connecting end has a port of its own.
+    #expect(sockets.connected.filter { $0 == port }.count == 1)
+    #expect(sockets.connected.count >= 2)
+}
+
 @Test func quietTimeRunsFromTheLastBusySample() {
     let start = Date(timeIntervalSince1970: 1_800_000_000)
     var lastBusy: [String: Date] = [:]
@@ -180,4 +258,39 @@ private func snapshot(_ causes: [Cause]) -> Snapshot {
     _ = Workloads.timed([idle], lastBusy: &lastBusy, now: start.addingTimeInterval(1_000))
     timed = Workloads.timed([busy, idle], lastBusy: &lastBusy, now: start.addingTimeInterval(1_200))
     #expect(timed.map(\.quietFor) == [0, 300])
+}
+
+@Test func severalWorkloadsAreSummedUpByWhatTheyAre() {
+    let agent = Workload(id: "work:a", title: "shop", footprint: gb, cpuPercent: 9, agentIDs: ["agent:1"], buildIDs: ["build:2"],
+                         browserIDs: ["browser:3", "browser:4"], serverIDs: ["server:a"])
+    let server = Workload(id: "work:b", title: "blog", footprint: gb, cpuPercent: 0, serverIDs: ["server:b"], quietFor: 600)
+    let left = Workload(id: "work:c", title: "docs", footprint: gb, cpuPercent: 0, serverIDs: ["server:c", "server:d"], quietFor: 2 * 3_600)
+    let browser = Workload(id: "work:d", title: "Test browser", footprint: gb, cpuPercent: 0, browserIDs: ["browser:5"])
+    #expect(Workloads.summary(of: [agent, server]) == "1 agent, 1 build, 2 dev servers, 2 test browsers")
+    // Servers nothing has used for an hour are the ones to end, so they lead.
+    #expect(Workloads.summary(of: [agent, server, left]) == "2 dev servers idle for 2 h, 1 agent, 1 build, 2 dev servers, 2 test browsers")
+    #expect(Workloads.title(of: [agent, server], besideOthers: false) == "Agents and servers")
+    #expect(Workloads.title(of: [agent, server], besideOthers: true) == "Other agents and servers")
+    #expect(Workloads.title(of: [server, left, browser], besideOthers: false) == "Dev servers")
+    #expect(Workloads.title(of: [browser], besideOthers: true) == "Other test browsers")
+}
+
+@Test func aServersLineSaysWhereItAnswersHowLongItHasRunAndWhoIsConnected() {
+    var work = Workload(id: "work:/w", title: "shop", footprint: gb, cpuPercent: 0, serverIDs: ["server:/w"], ports: [3000],
+                        clients: 2, serverAge: 2 * 86_400 + 9 * 3_600)
+    #expect(work.serverLine == "2 connected · port 3000 · up 2 d 9 h")
+    work.clients = 0
+    #expect(work.serverLine == "Nothing connected · port 3000 · up 2 d 9 h")
+    work.quietFor = 7_200
+    #expect(work.serverLine == "Idle for 2 h · port 3000 · up 2 d 9 h")
+    work.ports = []
+    work.serverAge = 20
+    #expect(work.serverLine == "Idle for 2 h")
+    #expect(HistoryEvent(at: Date(), kind: .ended, subject: "shop", seconds: 7_200, bytes: gb, note: "nothing connected for 2 h").what
+        == "Dev server ended, held 1.0 GB · nothing connected for 2 h")
+    var settings = HeadroomSettings()
+    #expect(!settings.endsServers)
+    #expect(settings.endServersAfter == 7_200)
+    settings.autoEndServers = true
+    #expect(settings.endsServers)
 }
