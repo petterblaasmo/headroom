@@ -37,7 +37,8 @@ public enum DiagnosisPrompt {
     git worktree, so parallel compiler builds, language-server index builds and dev servers are common causes.
 
     You get one JSON snapshot: system counters, a recent trend, rule-based findings, and the top causes. A cause groups \
-    processes the way a person would name them (an agent's Swift build in a worktree, an app with its helper processes).
+    processes the way a person would name them (an agent's Swift build in a worktree, an app with its helper processes). \
+    Kind "browser" is a headless browser that tests drive, and "server" is a dev server or script left running in a checkout.
 
     How to answer:
     - Name the real root cause, not the symptom. Heavy swapping plus high kernel CPU means memory is overcommitted; \

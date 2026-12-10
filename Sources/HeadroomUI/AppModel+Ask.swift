@@ -5,19 +5,16 @@ import HeadroomCore
 extension AppModel {
     /// Collects a minute of samples and writes one condensed row when the minute turns.
     func recordMinute(_ snapshot: Snapshot) {
-        guard recordsHistory, let history else { return }
+        guard recordsHistory, history != nil else { return }
         let minute = Self.minuteStart(snapshot.system.timestamp)
         if let first = minuteSnapshots.first, Self.minuteStart(first.system.timestamp) != minute {
             let row = MinuteRow(minute: Self.minuteStart(first.system.timestamp), snapshots: minuteSnapshots)
             minuteSnapshots.removeAll()
             let prune = Date().timeIntervalSince(lastPrune) > 3_600
             if prune { lastPrune = Date() }
-            let today = Calendar.current.startOfDay(for: Date())
-            Task.detached(priority: .utility) { [self] in
+            reloadToday { history in
                 if let row { history.record(row) }
                 if prune { history.prune() }
-                let moments = history.moments(since: today)
-                await MainActor.run { self.moments = moments }
             }
         }
         minuteSnapshots.append(snapshot)

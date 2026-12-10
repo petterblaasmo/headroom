@@ -11,8 +11,28 @@ extension String {
 @Observable
 public final class AppModel {
     public private(set) var snapshot: Snapshot?
-    /// Causes this app froze with SIGSTOP. Resumed on quit so nothing is left frozen by accident.
-    public private(set) var paused: [String: [Int32]] = [:]
+    /// Causes and workloads this app froze with SIGSTOP. Resumed on quit so nothing is left frozen by accident.
+    public internal(set) var paused: [String: [Int32]] = [:] {
+        didSet {
+            // Only the installed app freezes real processes, so only it has anything to put right after a crash.
+            if isBundled, paused != oldValue { PausedLedger.write(paused.values.flatMap { $0 }) }
+        }
+    }
+    /// When each paused workload was frozen.
+    public internal(set) var pausedSince: [String: Date] = [:]
+    // Stepping in by itself; the logic is in AppModel+Relief.swift.
+    /// The workloads Headroom froze on its own to make room.
+    public internal(set) var holds: [Relief.Hold] = []
+    /// Set by anything that only draws the menu: nothing is paused, resumed or removed on its own then.
+    @ObservationIgnored public var onlyWatches = false
+    @ObservationIgnored var relief = Relief()
+    @ObservationIgnored var lastReliefNotice: Date?
+    /// Workloads whose servers are being ended, so they are not ended twice while they shut down.
+    @ObservationIgnored var endingServers: Set<String> = []
+    /// Simulators on their way down, so none is asked twice and its row can say so.
+    public internal(set) var shuttingDown: Set<String> = []
+    /// How a simulator is shut down; a test puts its own in.
+    @ObservationIgnored var shutSimulator: @Sendable (String) -> Bool = Simulators.shutDown
     /// Something that went wrong with an action; stays until the next one.
     public var notice: String?
     /// Two or three words confirming what just happened; leaves by itself.
@@ -38,8 +58,12 @@ public final class AppModel {
     public private(set) var gateState = BuildGate.State()
     public private(set) var hookInstalled = false
 
-    public enum Page: Sendable { case overview, disk, ask }
+    public enum Page: Sendable { case overview, processes, activity, system, rules, disk, ask }
     public var page = Page.overview
+    /// The list of everything running: which rows, in what order, and the one that is open.
+    public var runningFilter = RunningFilter.all
+    public var runningSort = RunningSort.memory
+    public var openItem: String?
     // Disk janitor state; the logic is in AppModel+Disk.swift.
     public internal(set) var diskReport = DiskReport.load()
     public internal(set) var scanProgress: ScanProgress?
@@ -50,6 +74,15 @@ public final class AppModel {
     public internal(set) var cleaning: (done: Int, total: Int)?
     public internal(set) var cleanResult: CleanResult?
     public var confirmingClean = false
+    /// The question before the daily clean is switched on.
+    public var confirmingAutoClean = false
+    /// When the daily clean last ran, and what it freed.
+    public internal(set) var lastAutoClean: Date? = UserDefaults.standard.object(forKey: "lastAutoClean") as? Date {
+        didSet { UserDefaults.standard.set(lastAutoClean, forKey: "lastAutoClean") }
+    }
+    public internal(set) var lastAutoCleanBytes = UInt64(max(0, UserDefaults.standard.integer(forKey: "lastAutoCleanBytes"))) {
+        didSet { UserDefaults.standard.set(Int(clamping: lastAutoCleanBytes), forKey: "lastAutoCleanBytes") }
+    }
     // History and the Ask box; the logic is in AppModel+Ask.swift.
     @ObservationIgnored let history = History()
     @ObservationIgnored var recordsHistory = true
@@ -63,6 +96,10 @@ public final class AppModel {
     public internal(set) var slowSince: Date?
     /// Today's slow moments, oldest first.
     public internal(set) var moments: [SlowMoment] = []
+    /// What Headroom did today: builds held, pauses, disk freed.
+    public internal(set) var tally = DayTally()
+    /// Everything Headroom did today and yesterday, oldest first.
+    public internal(set) var activity: [HistoryEvent] = []
     @ObservationIgnored var recent: [Snapshot] = []
     @ObservationIgnored var notificationAction: SuggestedAction?
     @ObservationIgnored var notifiedSlowdown: Date?
@@ -71,12 +108,15 @@ public final class AppModel {
     private let monitor: Monitor
     private var loop: Task<Void, Never>?
     private let historyLength = 200
-    private var systemHistory: [SystemStats] = []
+    /// The last ten minutes of samples, oldest first.
+    public private(set) var systemHistory: [SystemStats] = []
     private var lastAutoExplain: Date?
     private var lastAutoFindings: Set<String> = []
     /// What Claude's diagnosis acts on; it is dropped once one of these is gone.
     private var diagnosisTargets: Set<String> = []
-    let isBundled = Bundle.main.bundleIdentifier != nil
+    @ObservationIgnored let isBundled = Bundle.main.bundleIdentifier != nil
+    /// Set only by a test that hands in processes it started itself, so the freezing can be tried for real.
+    @ObservationIgnored var actsInTests = false
 
     public init() {
         autoExplain = UserDefaults.standard.object(forKey: "autoExplain") as? Bool ?? true
@@ -113,6 +153,8 @@ public final class AppModel {
 
     public func start(interval: Duration = .seconds(3)) {
         guard loop == nil else { return }
+        // Whatever an earlier run left frozen when it crashed or was killed runs again.
+        if isBundled { PausedLedger.recover() }
         startNotifications()
         refreshMoments()
         loop = Task { [weak self] in
@@ -141,6 +183,10 @@ public final class AppModel {
         if systemHistory.count > historyLength { systemHistory.removeFirst(systemHistory.count - historyLength) }
         // Forget pauses for processes that are gone.
         paused = paused.filter { _, pids in pids.contains(where: ProcessControl.isAlive) }
+        pausedSince = pausedSince.filter { paused[$0.key] != nil }
+        considerRelief(next)
+        considerServers(next)
+        considerSimulators(next)
         if let diagnosis {
             // Quitting or ending something Claude pointed at changes the picture, so its headline no longer holds.
             if diagnosisTargets.allSatisfy({ next.cause($0) != nil }) {
@@ -154,6 +200,7 @@ public final class AppModel {
         trackSlowdown(next)
         considerAutoExplain(next)
         considerDiskScan(next)
+        considerAutoClean()
         recordMinute(next)
     }
 
@@ -208,14 +255,47 @@ public final class AppModel {
     func setDemoGate() {
         hookInstalled = true
         gateState = BuildGate.State(waiting: [
-            BuildGate.Ticket(pid: 1, cwd: "/w/feat/export", command: "swift build"),
-            BuildGate.Ticket(pid: 2, cwd: "/w/fix/tabs", command: "swift test"),
+            BuildGate.Ticket(pid: 1, since: Date().addingTimeInterval(-190), cwd: "/w/feat/export", command: "swift build",
+                             build: "swift build", title: "my-app · feat/export", reason: "2 of 2 build slots are in use"),
+            BuildGate.Ticket(pid: 2, since: Date().addingTimeInterval(-40), cwd: "/w/fix/tabs", command: "npm run build",
+                             build: "npm run build", title: "website · fix/tabs", reason: "1 other build is queued first"),
         ])
     }
 
-    /// For screenshots and previews: a paused cause, without touching a process.
+    /// Whether Headroom keeps its hands off a project, and the switch for it.
+    public func leavesAlone(_ project: String) -> Bool { settings.leavesAlone(project) }
+
+    public func leaveAlone(_ project: String, _ alone: Bool = true) {
+        settings.leaveAlone(project, alone)
+        if alone {
+            // What it is holding of that project right now goes free with the rule.
+            for hold in relief.holds where HeadroomSettings.project(in: hold.title) == project { letGo(hold.id) }
+            show(toast: "Leaving \(project) alone")
+        }
+    }
+
+    /// The projects with something running, for picking one to leave alone.
+    public var projects: [String] {
+        var seen: [String] = []
+        for workload in snapshot?.workloads ?? [] where !seen.contains(workload.project) { seen.append(workload.project) }
+        return seen.sorted()
+    }
+
+    /// Lets a waiting build start now, whatever else is running. Its hook notices within a few seconds.
+    public func letThrough(_ ticket: BuildGate.Ticket) {
+        guard !onlyWatches else { return }
+        do {
+            try BuildGate.letThrough(ticket.id)
+            show(toast: "Starting \(ticket.name)")
+        } catch {
+            notice = "Couldn’t reach the build gate."
+        }
+    }
+
+    /// For screenshots and previews: something paused 40 seconds ago, without touching a process.
     func setDemoPaused(_ id: String) {
         paused[id] = []
+        pausedSince[id] = (snapshot?.system.timestamp ?? Date()).addingTimeInterval(-40)
     }
 
     /// For screenshots and previews.
@@ -240,14 +320,18 @@ public final class AppModel {
         }
     }
 
-    /// What the paused notice says: the one thing by name, or how many.
-    public var pausedSummary: String? {
-        guard !paused.isEmpty else { return nil }
-        if paused.count == 1, let id = paused.keys.first, let title = snapshot?.cause(id)?.title { return "\(title) paused" }
-        return "\(paused.count) things paused"
+    /// What the paused notice says: the one thing by name, or how many. Pauses the menu already shows
+    /// as rows with their own Resume are left out.
+    public func pausedSummary(besides shown: Set<String> = []) -> String? {
+        let ids = paused.keys.filter { !shown.contains($0) }
+        guard !ids.isEmpty else { return nil }
+        if ids.count == 1, let title = snapshot?.cause(ids[0])?.title ?? snapshot?.workload(ids[0])?.title { return "\(title) paused" }
+        return "\(ids.count) things paused"
     }
 
     public func resumePaused() {
+        // What Headroom froze and a person resumed is left alone for a while.
+        for hold in relief.holds { letGo(hold.id) }
         resumeAllPaused()
         show(toast: "Resumed")
         Task { await refresh() }
@@ -292,7 +376,11 @@ public final class AppModel {
     }
 
     public func resumeAllPaused() {
+        let now = Date()
+        for hold in relief.letGoAll() { release(hold, at: now, wait: true) }
+        holds = []
         for pids in paused.values { ProcessControl.resume(pids) }
         paused.removeAll()
+        pausedSince.removeAll()
     }
 }

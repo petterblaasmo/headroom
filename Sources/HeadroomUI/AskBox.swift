@@ -30,7 +30,7 @@ struct AskField: View {
         .padding(.leading, 10)
         .padding(.trailing, 6)
         .frame(height: Lun.rowHeight)
-        .background(Lun.wash, in: RoundedRectangle(cornerRadius: Lun.radius, style: .continuous))
+        .background(Lun.field, in: RoundedRectangle(cornerRadius: Lun.radius, style: .continuous))
     }
 
     private func submit() {
