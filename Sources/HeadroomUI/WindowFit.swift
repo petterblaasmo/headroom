@@ -86,7 +86,7 @@ struct WindowFitted: NSViewRepresentable {
 }
 
 /// What the menu's window did, for when it ends up in the wrong place. Off unless
-/// `defaults write local.headroom windowLog -bool YES`; written to window.log beside the settings.
+/// `defaults write com.petterblaasmo.headroom windowLog -bool YES`; written to window.log beside the settings.
 private enum FrameLog {
     static let enabled = UserDefaults.standard.bool(forKey: "windowLog")
     private static let file = HeadroomSettings.directory.appendingPathComponent("window.log")

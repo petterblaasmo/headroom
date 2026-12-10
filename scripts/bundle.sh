@@ -36,7 +36,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <dict>
   <key>CFBundleName</key><string>Headroom</string>
   <key>CFBundleDisplayName</key><string>Headroom</string>
-  <key>CFBundleIdentifier</key><string>local.headroom</string>
+  <key>CFBundleIdentifier</key><string>com.petterblaasmo.headroom</string>
   <key>CFBundleExecutable</key><string>HeadroomApp</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${SHORT}</string>
@@ -57,7 +57,7 @@ else
   # What Apple's notary service asks of everything executable: the hardened runtime and a timestamp.
   SIGN_FLAGS=(--options runtime --timestamp)
 fi
-codesign --force --sign "$IDENTITY" "${SIGN_FLAGS[@]}" --identifier local.headroom.cli "$APP/Contents/Helpers/headroom"
+codesign --force --sign "$IDENTITY" "${SIGN_FLAGS[@]}" --identifier com.petterblaasmo.headroom.cli "$APP/Contents/Helpers/headroom"
 codesign --force --sign "$IDENTITY" "${SIGN_FLAGS[@]}" "$APP"
 echo "Built $APP ($SHORT, build $BUILD)"
 
