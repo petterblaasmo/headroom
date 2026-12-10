@@ -114,6 +114,8 @@ func gate() async {
     guard settings.gateEnabled, ProcessInfo.processInfo.environment["HEADROOM_GATE"] != "off" else { exit(0) }
 
     let cwd = json["cwd"] as? String ?? ""
+    // A project the person told Headroom to leave alone never waits.
+    guard !settings.leavesAlone(BuildGate.project(cwd: cwd)) else { exit(0) }
     var ticket = BuildGate.Ticket(pid: getpid(), cwd: cwd, command: String(command.prefix(200)),
                                   build: BuildGate.heavyPart(of: command).map { String($0.prefix(60)) }, title: BuildGate.title(cwd: cwd))
     let monitor = Monitor(thresholds: settings.thresholds)

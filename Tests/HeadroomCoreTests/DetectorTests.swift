@@ -14,7 +14,7 @@ func stats(pressure: MemoryPressure = .normal, swapUsed: UInt64 = 0, swapRate: D
 }
 
 func build(_ pid: Int32, memory: UInt64 = 4 * gb, agent: String? = "claude") -> Cause {
-    Cause(id: "build:\(pid)", kind: .build, title: "Swift build", detail: "Lun · branch-\(pid)", anchorPID: pid, pids: [pid],
+    Cause(id: "build:\(pid)", kind: .build, title: "Swift build", detail: "Acme · branch-\(pid)", anchorPID: pid, pids: [pid],
           repo: nil, agentName: agent, appPath: nil, footprint: memory, cpuPercent: 400, diskWritePerSec: 0)
 }
 
@@ -48,15 +48,15 @@ func build(_ pid: Int32, memory: UInt64 = 4 * gb, agent: String? = "claude") -> 
 }
 
 @Test func stuckWebPageIsARunaway() throws {
-    let mail = Cause(id: "app:/Applications/Lun Mail.app", kind: .app, title: "Lun Mail", detail: "", anchorPID: 37327,
-                     pids: [37327, 37418], repo: nil, agentName: nil, appPath: "/Applications/Lun Mail.app",
+    let mail = Cause(id: "app:/Applications/Acme Mail.app", kind: .app, title: "Acme Mail", detail: "", anchorPID: 37327,
+                     pids: [37327, 37418], repo: nil, agentName: nil, appPath: "/Applications/Acme Mail.app",
                      footprint: gb, cpuPercent: 160, diskWritePerSec: 0)
     let page = ProcessSample(pid: 37418, ppid: 1, uid: getuid(), execName: "com.apple.WebKit.WebContent",
                              path: "/System/Library/Frameworks/WebKit.framework/XPCServices/com.apple.WebKit.WebContent",
                              responsiblePID: 37327, cpuPercent: 157, cpuTime: 124_000, age: 180_000)
     let findings = Detectors.findings(system: stats(), causes: [mail], processes: [page])
     let runaway = try #require(findings.first { $0.id == "runaway-37418" })
-    #expect(runaway.title == "A web page in Lun Mail is stuck at 157% CPU")
+    #expect(runaway.title == "A web page in Acme Mail is stuck at 157% CPU")
     #expect(runaway.actions.map(\.kind) == [.killProcess, .quitApp])
 }
 
