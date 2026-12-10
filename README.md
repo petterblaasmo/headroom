@@ -90,7 +90,7 @@ A project on the "Left alone" list is never held, paused or ended. More in [docs
 
 **[Download Headroom.dmg](https://github.com/petterblaasmo/headroom/releases/latest/download/Headroom.dmg)**, open it and drag Headroom to Applications. It needs macOS 15 or later and runs on Apple silicon and Intel. The app is signed with a Developer ID and notarised by Apple, so it opens without a warning.
 
-Headroom lives in the menu bar as a gauge that follows memory use, and says "Slow" while the Mac lags. Two optional steps:
+Headroom lives in the menu bar as an H whose crossbar rises as memory fills, and says "Slow" while the Mac lags. Two optional steps:
 
 ```sh
 # the command line tool
