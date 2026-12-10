@@ -27,6 +27,11 @@ public enum BuildGate {
         .map { $0.replacingOccurrences(of: #"\s+\d*[<>].*$"#, with: "", options: .regularExpression) }
     }
 
+    /// The project a build runs in: the repository's name, or the folder's outside one.
+    public static func project(cwd: String) -> String {
+        RepoResolver.lookup(cwd)?.project ?? (cwd as NSString).lastPathComponent
+    }
+
     /// What to call the checkout a build runs in: "my-app · feat/search", or the folder's name outside a repository.
     public static func title(cwd: String) -> String {
         guard let repo = RepoResolver.lookup(cwd) else { return (cwd as NSString).lastPathComponent }

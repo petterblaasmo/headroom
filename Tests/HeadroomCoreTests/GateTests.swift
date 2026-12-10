@@ -124,3 +124,22 @@ private func build(_ pid: Int32) -> Cause {
     #expect(BuildGate.Ticket(pid: 1, cwd: "/Users/me/Sites/shop", command: "x").name == "shop")
     #expect(BuildGate.Ticket(pid: 1, cwd: "/w", command: "x", title: "shop · main").name == "shop · main")
 }
+
+@Test func aProjectCanBeLeftAlone() throws {
+    var settings = HeadroomSettings()
+    #expect(!settings.leavesAlone("shop"))
+    #expect(settings.longestPause == 300)
+    settings.leaveAlone("shop", true)
+    settings.leaveAlone("blog", true)
+    settings.leaveAlone("shop", true)
+    #expect(settings.exempt == ["blog", "shop"])
+    #expect(settings.leavesAlone("shop"))
+    settings.leaveAlone("shop", false)
+    settings.leaveAlone("blog", false)
+    #expect(settings.exempt == nil)
+    #expect(HeadroomSettings.project(in: "shop · feat/cart") == "shop")
+    #expect(HeadroomSettings.project(in: "shop") == "shop")
+    // A settings file from before these rules still reads.
+    let old = Data(#"{"gateEnabled":true,"maxConcurrentBuilds":3,"maxWaitSeconds":480}"#.utf8)
+    #expect(try JSONDecoder().decode(HeadroomSettings.self, from: old).maxConcurrentBuilds == 3)
+}

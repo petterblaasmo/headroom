@@ -32,6 +32,9 @@ public struct PopoverView: View {
             case .activity:
                 Tabs(model: model)
                 ActivityView(model: model)
+            case .rules:
+                Tabs(model: model)
+                RulesView(model: model)
             }
         }
         .padding(Lun.space2)
@@ -141,7 +144,7 @@ public struct PopoverView: View {
 struct Tabs: View {
     @Bindable var model: AppModel
 
-    static let all: [(page: AppModel.Page, name: String)] = [(.overview, "Now"), (.activity, "Activity")]
+    static let all: [(page: AppModel.Page, name: String)] = [(.overview, "Now"), (.activity, "Activity"), (.rules, "Rules")]
 
     var body: some View {
         HStack(spacing: Lun.space1) {
@@ -243,6 +246,19 @@ struct ActivityView: View {
                     .foregroundStyle(Lun.muted)
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
+                if event.kind != .freed {
+                    let project = HeadroomSettings.project(in: event.subject)
+                    if model.leavesAlone(project) {
+                        Text("\(project) is left alone now")
+                            .font(Lun.subheadline)
+                            .foregroundStyle(Lun.muted)
+                    } else {
+                        Button("Never do this to \(project)") { model.leaveAlone(project) }
+                            .buttonStyle(LunLinkStyle())
+                            .font(Lun.subheadline)
+                            .help("Headroom Will Never Hold or Pause This Project’s Work")
+                    }
+                }
             }
         }
         .lunRow()

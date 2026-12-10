@@ -16,6 +16,10 @@ public struct HeadroomSettings: Codable, Sendable, Equatable {
     /// Whether Headroom removes what a daily scan marks safe without asking. Nil means no: only the person
     /// turns this on, after seeing what the first run takes. Optional so older settings files still decode.
     public var autoClean: Bool?
+    /// The longest Headroom keeps an agent's work frozen, in seconds. Nil means five minutes.
+    public var longestPauseSeconds: Int?
+    /// Projects Headroom never holds in line and never pauses, by name: "my-app".
+    public var exempt: [String]?
 
     public init() {}
 
@@ -41,6 +45,20 @@ public struct HeadroomSettings: Codable, Sendable, Equatable {
 
     public var stepsIn: Bool { autoRelief ?? true }
     public var cleansUp: Bool { autoClean ?? false }
+    public var longestPause: TimeInterval { TimeInterval(longestPauseSeconds ?? 300) }
+
+    public func leavesAlone(_ project: String) -> Bool { exempt?.contains(project) ?? false }
+
+    public mutating func leaveAlone(_ project: String, _ alone: Bool) {
+        var projects = (exempt ?? []).filter { $0 != project }
+        if alone { projects.append(project) }
+        exempt = projects.isEmpty ? nil : projects.sorted()
+    }
+
+    /// The project in a title such as "my-app · feat/search".
+    public static func project(in title: String) -> String {
+        title.components(separatedBy: " · ").first ?? title
+    }
 
     public var thresholds: Thresholds {
         var thresholds = Thresholds()

@@ -52,7 +52,7 @@ public final class AppModel {
     public private(set) var gateState = BuildGate.State()
     public private(set) var hookInstalled = false
 
-    public enum Page: Sendable { case overview, activity, disk, ask }
+    public enum Page: Sendable { case overview, activity, rules, disk, ask }
     public var page = Page.overview
     // Disk janitor state; the logic is in AppModel+Disk.swift.
     public internal(set) var diskReport = DiskReport.load()
@@ -247,6 +247,25 @@ public final class AppModel {
             BuildGate.Ticket(pid: 2, since: Date().addingTimeInterval(-40), cwd: "/w/fix/tabs", command: "npm run build",
                              build: "npm run build", title: "website · fix/tabs", reason: "1 other build is queued first"),
         ])
+    }
+
+    /// Whether Headroom keeps its hands off a project, and the switch for it.
+    public func leavesAlone(_ project: String) -> Bool { settings.leavesAlone(project) }
+
+    public func leaveAlone(_ project: String, _ alone: Bool = true) {
+        settings.leaveAlone(project, alone)
+        if alone {
+            // What it is holding of that project right now goes free with the rule.
+            for hold in relief.holds where HeadroomSettings.project(in: hold.title) == project { letGo(hold.id) }
+            show(toast: "Leaving \(project) alone")
+        }
+    }
+
+    /// The projects with something running, for picking one to leave alone.
+    public var projects: [String] {
+        var seen: [String] = []
+        for workload in snapshot?.workloads ?? [] where !seen.contains(workload.project) { seen.append(workload.project) }
+        return seen.sorted()
     }
 
     /// Lets a waiting build start now, whatever else is running. Its hook notices within a few seconds.
