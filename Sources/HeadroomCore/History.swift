@@ -17,7 +17,7 @@ public struct MinuteRow: Codable, Sendable, Equatable {
     public var builds: Int
     /// Warning and critical findings at the minute's worst sample.
     public var findings: [String]
-    /// The biggest causes at that sample, e.g. "Swift build · Lun · feat/x: 5.5 GB, 420% CPU".
+    /// The biggest causes at that sample, e.g. "Swift build · my-app · feat/x: 5.5 GB, 420% CPU".
     public var top: [String]
 
     public init(minute: Date, memoryUsed: Double, swapUsedGB: Double, swapMBps: Double, cpuUser: Double, cpuKernel: Double,
@@ -75,6 +75,96 @@ extension MemoryPressure {
     }
 }
 
+/// Something Headroom did by itself, kept so the day can be summed up.
+public struct HistoryEvent: Sendable, Equatable {
+    public enum Kind: String, Sendable {
+        /// Froze an agent's work to make room. `seconds` is how long, `bytes` the memory it held.
+        case pause
+        /// The build gate kept a build waiting for `seconds`.
+        case hold
+        /// Removed `bytes` from the disk.
+        case freed
+        /// Ended a dev server that held `bytes` and had gone unused for `seconds`.
+        case ended
+        /// Shut down a simulator that held `bytes` and had gone unused for `seconds`.
+        case shutDown
+    }
+
+    public var at: Date
+    public var kind: Kind
+    /// What it was done to: "my-app · feat/search".
+    public var subject: String
+    public var seconds: TimeInterval
+    public var bytes: UInt64
+    /// Why, or how it ended: "2 of 2 build slots are in use", "let through by you".
+    public var note: String
+
+    public init(at: Date, kind: Kind, subject: String, seconds: TimeInterval = 0, bytes: UInt64 = 0, note: String = "") {
+        self.at = at
+        self.kind = kind
+        self.subject = subject
+        self.seconds = seconds
+        self.bytes = bytes
+        self.note = note
+    }
+
+    /// Who it was done to, for the head of a row. Removing files is done to the disk.
+    public var who: String { kind == .freed ? "Disk" : subject }
+
+    /// What was done and why, in one line: "Build waited 8 min · 2 of 2 build slots are in use".
+    public var what: String {
+        let done: String
+        switch kind {
+        case .hold: done = "Build waited \(Format.duration(seconds))"
+        case .pause: done = "Paused for \(Format.duration(seconds))" + (bytes > 0 ? ", held \(Format.bytes(bytes))" : "")
+        case .freed: done = "Freed \(Format.bytes(bytes))"
+        case .ended: done = "Dev server ended" + (bytes > 0 ? ", held \(Format.bytes(bytes))" : "")
+        case .shutDown: done = "Shut down" + (bytes > 0 ? ", held \(Format.bytes(bytes))" : "")
+        }
+        let why = kind == .freed ? subject : note
+        return why.isEmpty ? done : "\(done) · \(why)"
+    }
+}
+
+/// What Headroom did in a day, summed from its events.
+public struct DayTally: Sendable, Equatable {
+    /// Builds the gate kept waiting, and for how long in all.
+    public var buildsHeld = 0
+    public var heldSeconds: TimeInterval = 0
+    /// Times it froze an agent's work to make room, and for how long in all.
+    public var pauses = 0
+    public var pausedSeconds: TimeInterval = 0
+    public var freedBytes: UInt64 = 0
+
+    public init(buildsHeld: Int = 0, heldSeconds: TimeInterval = 0, pauses: Int = 0, pausedSeconds: TimeInterval = 0,
+                freedBytes: UInt64 = 0) {
+        self.buildsHeld = buildsHeld
+        self.heldSeconds = heldSeconds
+        self.pauses = pauses
+        self.pausedSeconds = pausedSeconds
+        self.freedBytes = freedBytes
+    }
+
+    public init(_ events: [HistoryEvent]) {
+        for event in events {
+            switch event.kind {
+            case .hold:
+                buildsHeld += 1
+                heldSeconds += event.seconds
+            case .pause:
+                pauses += 1
+                pausedSeconds += event.seconds
+            case .freed:
+                freedBytes += event.bytes
+            case .ended, .shutDown:
+                break
+            }
+        }
+    }
+
+    public var isEmpty: Bool { buildsHeld == 0 && pauses == 0 && freedBytes == 0 }
+}
+
 /// Two weeks of minute rows in SQLite, so Claude can answer "why was it slow at two?" after the fact.
 public final class History: @unchecked Sendable {
     public static var file: URL { HeadroomSettings.directory.appendingPathComponent("history.sqlite") }
@@ -102,6 +192,14 @@ public final class History: @unchecked Sendable {
             findings TEXT, top TEXT
         )
         """)
+        execute("CREATE TABLE IF NOT EXISTS reasons (at INTEGER PRIMARY KEY, text TEXT)")
+        execute("""
+        CREATE TABLE IF NOT EXISTS events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, kind TEXT, subject TEXT, seconds REAL, bytes INTEGER
+        )
+        """)
+        // Added later; on a table that has it already this fails and changes nothing.
+        execute("ALTER TABLE events ADD COLUMN note TEXT")
     }
 
     deinit { sqlite3_close(db) }
@@ -165,9 +263,88 @@ public final class History: @unchecked Sendable {
         }
     }
 
+    public func recordReason(_ reason: MomentReason) {
+        lock.withLock {
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO reasons (at, text) VALUES (?,?)", -1, &statement, nil) == SQLITE_OK else { return }
+            defer { sqlite3_finalize(statement) }
+            sqlite3_bind_int64(statement, 1, Int64(reason.at.timeIntervalSince1970))
+            sqlite3_bind_text(statement, 2, reason.text, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+            sqlite3_step(statement)
+        }
+    }
+
+    public func reasons(since: Date) -> [MomentReason] {
+        lock.withLock {
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT at, text FROM reasons WHERE at >= ? ORDER BY at", -1, &statement, nil) == SQLITE_OK else { return [] }
+            defer { sqlite3_finalize(statement) }
+            sqlite3_bind_int64(statement, 1, Int64(since.timeIntervalSince1970))
+            var reasons: [MomentReason] = []
+            while sqlite3_step(statement) == SQLITE_ROW {
+                guard let text = sqlite3_column_text(statement, 1) else { continue }
+                reasons.append(MomentReason(at: Date(timeIntervalSince1970: Double(sqlite3_column_int64(statement, 0))),
+                                            text: String(cString: text)))
+            }
+            return reasons
+        }
+    }
+
+    public func record(_ event: HistoryEvent) {
+        lock.withLock {
+            var statement: OpaquePointer?
+            let sql = "INSERT INTO events (at, kind, subject, seconds, bytes, note) VALUES (?,?,?,?,?,?)"
+            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return }
+            defer { sqlite3_finalize(statement) }
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            sqlite3_bind_int64(statement, 1, Int64(event.at.timeIntervalSince1970))
+            sqlite3_bind_text(statement, 2, event.kind.rawValue, -1, transient)
+            sqlite3_bind_text(statement, 3, event.subject, -1, transient)
+            sqlite3_bind_double(statement, 4, event.seconds)
+            sqlite3_bind_int64(statement, 5, Int64(clamping: event.bytes))
+            sqlite3_bind_text(statement, 6, event.note, -1, transient)
+            sqlite3_step(statement)
+        }
+    }
+
+    public func events(since: Date) -> [HistoryEvent] {
+        lock.withLock {
+            var statement: OpaquePointer?
+            let sql = "SELECT at, kind, subject, seconds, bytes, note FROM events WHERE at >= ? ORDER BY at, id"
+            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return [] }
+            defer { sqlite3_finalize(statement) }
+            sqlite3_bind_int64(statement, 1, Int64(since.timeIntervalSince1970))
+            var events: [HistoryEvent] = []
+            while sqlite3_step(statement) == SQLITE_ROW {
+                guard let kind = sqlite3_column_text(statement, 1).flatMap({ HistoryEvent.Kind(rawValue: String(cString: $0)) }) else { continue }
+                events.append(HistoryEvent(
+                    at: Date(timeIntervalSince1970: Double(sqlite3_column_int64(statement, 0))), kind: kind,
+                    subject: sqlite3_column_text(statement, 2).map { String(cString: $0) } ?? "",
+                    seconds: sqlite3_column_double(statement, 3), bytes: UInt64(max(0, sqlite3_column_int64(statement, 4))),
+                    note: sqlite3_column_text(statement, 5).map { String(cString: $0) } ?? ""))
+            }
+            return events
+        }
+    }
+
+    /// Slow moments since `since`, with Claude's reasons where it was asked.
+    public func moments(since: Date, now: Date = Date()) -> [SlowMoment] {
+        day(since: since, now: now).moments
+    }
+
+    /// The time since `since` in one read: its slow moments, and what Headroom did about them.
+    public func day(since: Date, now: Date = Date()) -> (moments: [SlowMoment], tally: DayTally) {
+        let rows = rows(since: since)
+        let reasons = reasons(since: since.addingTimeInterval(-SlowMoments.maxGap))
+        return (SlowMoments.detect(rows, reasons: reasons, now: now), DayTally(events(since: since)))
+    }
+
     public func prune(now: Date = Date()) {
         lock.withLock {
-            _ = execute("DELETE FROM minutes WHERE minute < \(Int64(now.addingTimeInterval(-Self.retention).timeIntervalSince1970))")
+            let cutoff = Int64(now.addingTimeInterval(-Self.retention).timeIntervalSince1970)
+            _ = execute("DELETE FROM minutes WHERE minute < \(cutoff)")
+            _ = execute("DELETE FROM reasons WHERE at < \(cutoff)")
+            _ = execute("DELETE FROM events WHERE at < \(cutoff)")
         }
     }
 }
