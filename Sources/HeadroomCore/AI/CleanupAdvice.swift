@@ -37,7 +37,7 @@ public struct CleanupAdvice: Codable, Sendable, Equatable {
       "required": ["headline", "explanation", "picks", "cautions"],
       "properties": {
         "headline": {"type": "string", "description": "One short sentence: how much can go and where it is."},
-        "explanation": {"type": "string", "description": "2-4 plain sentences: where the space went and why it piles up."},
+        "explanation": {"type": "string", "description": "At most 3 plain sentences, under 300 characters: where the space went and why it piles up."},
         "picks": {
           "type": "array",
           "description": "Items to remove now, by the exact ref given.",
@@ -84,7 +84,7 @@ enum CleanupPrompt {
     - Include a "check" item only when its reason shows the loss is minor, and say what is lost in "why".
     - Use the exact refs given. Don't invent items.
 
-    Write for the developer, plainly, without markdown. The headline says how much can go. The explanation says \
+    Write for the developer, plainly and exactly, in British spelling, without markdown or exclamation marks. The headline says how much can go. The explanation says \
     where the space went and why it piles up (for example, every agent worktree keeps its own build folder). \
     Cautions are short: what to know before deleting, or one habit that keeps this from coming back.
     """

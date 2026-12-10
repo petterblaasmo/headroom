@@ -10,6 +10,7 @@ usage: headroom <command>
   delete-key               Remove the stored key (Headroom then uses Claude Code)
   gate                     Claude Code PreToolUse hook: hold heavy builds until a slot is free
   gate-status              Show build slots, reservations and waiting agents
+  gate-pass <name>|--all   Let the waiting builds of a project start now
   install-hook             Add the gate hook to Claude Code's settings.json
   uninstall-hook           Remove it again
   mcp                      MCP server (stdio) with a machine_status tool for agents
@@ -17,6 +18,8 @@ usage: headroom <command>
   disk --advise            Also ask Claude what to remove
   clean PATH|ID… [--yes]   Remove items from the last disk scan (dry run without --yes)
   clean --safe [--yes]     Remove everything the last scan marked safe
+  ask QUESTION             Ask Claude about this Mac, using the recorded history
+  history [--hours N]      Show the minute history the app has recorded (default: 1 hour)
 """
 
 func statusText(_ snapshot: Snapshot) -> String {
@@ -110,22 +113,30 @@ func gate() async {
     let settings = HeadroomSettings.load()
     guard settings.gateEnabled, ProcessInfo.processInfo.environment["HEADROOM_GATE"] != "off" else { exit(0) }
 
-    let ticket = BuildGate.Ticket(pid: getpid(), cwd: json["cwd"] as? String ?? "", command: String(command.prefix(200)))
+    let cwd = json["cwd"] as? String ?? ""
+    // A project the person told Headroom to leave alone never waits.
+    guard !settings.leavesAlone(BuildGate.project(cwd: cwd)) else { exit(0) }
+    var ticket = BuildGate.Ticket(pid: getpid(), cwd: cwd, command: String(command.prefix(200)),
+                                  build: BuildGate.heavyPart(of: command).map { String($0.prefix(60)) }, title: BuildGate.title(cwd: cwd))
     let monitor = Monitor(thresholds: settings.thresholds)
     let started = Date()
     var reason = ""
+    var passed = false
     while true {
         let snapshot = await monitor.quickSample()
         guard let verdict = try? BuildGate.withState({ state -> BuildGate.Verdict in
             let verdict = BuildGate.decide(ticket: ticket, state: state, runningBuilds: snapshot.builds,
                                            pressure: snapshot.system.pressure, settings: settings)
+            passed = state.passes?.contains(ticket.id) == true
+            state.passes?.removeAll { $0 == ticket.id }
             state.waiting.removeAll { $0.id == ticket.id }
             switch verdict {
             case .admit:
                 var reservation = ticket
                 reservation.since = Date()
                 state.reservations.append(reservation)
-            case .wait:
+            case .wait(let why):
+                ticket.reason = why
                 if Date().timeIntervalSince(started) < Double(settings.maxWaitSeconds) {
                     state.waiting.insert(ticket, at: state.waiting.firstIndex { $0.since > ticket.since } ?? state.waiting.endIndex)
                 }
@@ -136,13 +147,17 @@ func gate() async {
         let waited = Date().timeIntervalSince(started)
         switch verdict {
         case .admit:
-            if waited > 5 {
-                hookOutput(["additionalContext": "Headroom held this build for \(Format.duration(waited)) because \(reason). It ran once a slot was free."])
+            // Only when the gate itself made it wait; a slow sample is not worth telling the agent about.
+            if waited > 5, !reason.isEmpty {
+                recordHold(ticket, started: started, waited: waited, note: passed ? "let through by you" : reason)
+                let end = passed ? "The user then let it through." : "It ran once a slot was free."
+                hookOutput(["additionalContext": "Headroom held this build for \(Format.duration(waited)) because \(reason). \(end)"])
             }
             exit(0)
         case let .wait(why):
             reason = why
             if waited >= Double(settings.maxWaitSeconds) {
+                recordHold(ticket, started: started, waited: waited, note: "\(why), then told to try again")
                 hookOutput([
                     "permissionDecision": "deny",
                     "permissionDecisionReason": "Headroom's build gate held this build for \(Format.duration(waited)): \(why). "
@@ -154,6 +169,13 @@ func gate() async {
             try? await Task.sleep(for: .seconds(4))
         }
     }
+}
+
+/// Writes the wait into the day's record, for the menu's tally. Best effort: the gate never fails over it.
+func recordHold(_ ticket: BuildGate.Ticket, started: Date, waited: TimeInterval, note: String) {
+    // Which builds held the slots is in the note's brackets; the row has room for the count only.
+    let short = note.replacingOccurrences(of: #" \([^)]*\)"#, with: "", options: .regularExpression)
+    History()?.record(HistoryEvent(at: started, kind: .hold, subject: ticket.name, seconds: waited, note: short))
 }
 
 func hookOutput(_ fields: [String: String]) {
@@ -345,6 +367,49 @@ func clean(_ arguments: [String]) {
     if !result.failures.isEmpty { exit(1) }
 }
 
+func ask(_ question: String) async {
+    guard !question.isEmpty else {
+        FileHandle.standardError.write(Data("usage: headroom ask QUESTION\n".utf8))
+        exit(64)
+    }
+    guard let backend = DiagnosisService.backend() else {
+        FileHandle.standardError.write(Data("\(DiagnosisError.noBackend.localizedDescription)\n".utf8))
+        exit(1)
+    }
+    let monitor = Monitor()
+    _ = await monitor.sample()
+    try? await Task.sleep(for: .seconds(1))
+    let snapshot = await monitor.sample()
+    do {
+        let answer = try await DiagnosisService.ask(question: question, conversation: [], history: History(),
+                                                    snapshot: snapshot, disk: DiskReport.load(),
+                                                    effort: DiagnosisSettings().askEffort, backend: backend)
+        print(answer.answer)
+        if !answer.followUps.isEmpty { print("\nYou could ask:\n" + answer.followUps.map { "  • \($0)" }.joined(separator: "\n")) }
+    } catch {
+        FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
+        exit(1)
+    }
+}
+
+func history(hours: Double) {
+    let since = Date().addingTimeInterval(-hours * 3_600)
+    let history = History()
+    let rows = history?.rows(since: since) ?? []
+    guard let history, !rows.isEmpty else {
+        print("No history yet. The menu bar app records one row a minute while it runs.")
+        return
+    }
+    for line in AskPrompt.minutes(rows, .current) { print(line) }
+    let moments = history.moments(since: since)
+    let time = DateFormatter()
+    time.dateFormat = "HH:mm"
+    print(moments.isEmpty ? "\nNo slow moments." : "\nSlow moments:")
+    for moment in moments {
+        print("\(time.string(from: moment.start)) \(Format.minutes(moment.duration))\(moment.ongoing ? ", still slow" : "") · \(moment.reason ?? moment.cause)")
+    }
+}
+
 let arguments = Array(CommandLine.arguments.dropFirst())
 switch arguments.first {
 case "status":
@@ -362,6 +427,13 @@ case "delete-key":
     print(APIKeyStore.delete() ? "Removed." : "No key was stored.")
 case "gate":
     await gate()
+case "gate-pass":
+    // By name, so that one word never starts every waiting build at once.
+    let wanted = arguments.dropFirst().joined(separator: " ")
+    let waiting = BuildGate.readState().waiting.filter { wanted == "--all" || (!wanted.isEmpty && $0.name.localizedCaseInsensitiveContains(wanted)) }
+    for ticket in waiting { try? BuildGate.letThrough(ticket.id) }
+    print(waiting.isEmpty ? "Nothing waiting matches. Give part of a project's name, or --all."
+        : "Let \(waiting.count) through: " + waiting.map(\.name).joined(separator: ", "))
 case "gate-status":
     await gateStatus()
 case "mcp":
@@ -370,6 +442,10 @@ case "disk":
     await disk(json: arguments.contains("--json"), cached: arguments.contains("--cached"), advise: arguments.contains("--advise"))
 case "clean":
     clean(Array(arguments.dropFirst()))
+case "ask":
+    await ask(arguments.dropFirst().joined(separator: " ").trimmingCharacters(in: .whitespaces))
+case "history":
+    history(hours: option("--hours", in: arguments).flatMap(Double.init) ?? 1)
 case "measure":
     // Undocumented: what deleting a folder would free, for checking the scanner against du.
     for path in arguments.dropFirst() {

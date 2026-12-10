@@ -32,6 +32,8 @@ public struct DiagnosisSettings: Codable, Sendable {
     /// Low effort keeps automatic diagnoses fast and cheap; the Explain button asks for more.
     public var autoEffort = "low"
     public var manualEffort = "medium"
+    /// Questions in the Ask box should answer in seconds.
+    public var askEffort = "low"
 
     public init() {}
 }
