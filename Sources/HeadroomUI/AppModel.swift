@@ -54,7 +54,7 @@ public final class AppModel {
     public private(set) var gateState = BuildGate.State()
     public private(set) var hookInstalled = false
 
-    public enum Page: Sendable { case overview, activity, servers, rules, disk, ask }
+    public enum Page: Sendable { case overview, activity, servers, system, rules, disk, ask }
     public var page = Page.overview
     // Disk janitor state; the logic is in AppModel+Disk.swift.
     public internal(set) var diskReport = DiskReport.load()
@@ -100,7 +100,8 @@ public final class AppModel {
     private let monitor: Monitor
     private var loop: Task<Void, Never>?
     private let historyLength = 200
-    private var systemHistory: [SystemStats] = []
+    /// The last ten minutes of samples, oldest first.
+    public private(set) var systemHistory: [SystemStats] = []
     private var lastAutoExplain: Date?
     private var lastAutoFindings: Set<String> = []
     /// What Claude's diagnosis acts on; it is dropped once one of these is gone.
