@@ -187,7 +187,7 @@ public enum Attribution {
                                          appPath: group.kind == .app ? appBundle(group.anchor.path) : nil,
                                          memberCount: group.members.count,
                                          devServer: group.members.contains(where: Known.isDevServer))
-            let apps = group.kind == .simulator ? simulatorApps(group.members) : ([], 0)
+            let apps = group.kind == .simulator ? simulatorApps(group.members) : (names: [], cpu: 0)
             if group.kind == .simulator {
                 if let name = simulatorID(group.anchor).flatMap(simulator) {
                     title = name.localizedCaseInsensitiveContains("simulator") ? name : "\(name) simulator"
