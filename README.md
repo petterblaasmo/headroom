@@ -1,43 +1,142 @@
-# headroom
+<h1 align="center">Headroom</h1>
 
-Menu bar app that explains why your Mac is slow, with AI, and keeps coding agents from swamping it.
+<p align="center">
+  <b>An activity monitor for Macs that run coding agents, with the tools to fix what it finds.</b><br>
+  It says why the Mac is slow, shows who holds the memory, and keeps parallel agents from swamping it.
+</p>
 
-- **Slowdowns** are noticed as they start: when memory runs short for a minute, Claude says why in one sentence and a notification offers the fix (pause a build, quit an app).
-- **Headroom** is the number at the top: the memory nothing is using. The bar under it shows which apps, builds and agents hold the rest, and the menu is tinted green while the Mac keeps up and warm while it is slow.
-- **Today** draws memory through the day with the slow stretches lit, and lists each one with its reason, so "why was it slow earlier?" is answered before you ask.
-- **Build gate** is a Claude Code hook that queues agents' heavy builds when the Mac is full (default: 2 at a time).
-- **Free up space** finds finished worktrees, idle build output, Xcode leftovers, simulators and caches, and removes what you pick.
-- **Ask** answers questions like "why was it slow at two?" from two weeks of minute-by-minute history.
+<p align="center">
+  <img alt="macOS 15 or later" src="https://img.shields.io/badge/macOS-15%2B-111111">
+  <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-F05138">
+  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-2E7D5B"></a>
+</p>
+
+<p align="center">
+  <img src="docs/images/now-light.png" width="340" alt="The menu while the Mac is short of memory, light">
+  <img src="docs/images/now-dark.png" width="340" alt="The same menu, dark">
+</p>
+
+## Why
+
+Five agents each start a Swift build. Memory fills, macOS swaps, and the menu bar takes seconds to answer. Activity Monitor then shows 900 processes and says the app that hosts the agents "uses 13 GB".
+
+Headroom answers the questions that view leaves open:
+
+| Question | Where Headroom answers it |
+|---|---|
+| Why is it slow right now? | One sentence at the top of the menu, written by Claude from live figures |
+| Who holds the memory? | Agents by checkout and branch, simulators by device, apps, dev servers |
+| What can I do about it? | A short list with one button each, biggest gain first |
+| Can it not get this bad again? | A build gate makes agents' heavy builds take turns |
+
+## What it does
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### See
+
+- **Three figures**: memory, swap and processor, with the full picture one tap away.
+- **Who holds the memory**, in five rows. An agent's session, its builds and its test browsers count as one thing, named after the checkout it works in.
+- **Everything running**, sortable by memory or processor. Open a row to see its heaviest processes.
+- **A booted iOS simulator is one row**, not 200 processes.
+- **Dev servers** with their port, uptime and whether any page is connected.
+
+</td>
+<td width="50%" valign="top">
+
+### Fix
+
+- **Worth doing**: unused simulators, idle dev servers and apps that have grown large, each with the memory it gives back.
+- **Pause** an agent's builds without losing the agent's session, and resume them later.
+- **End** a dev server nobody has open, **shut down** a simulator, **quit** or **restart** an app.
+- **Free disk space**: finished worktrees, stale build folders, Xcode leftovers and caches, with rules for what is never touched.
+- **Ask** "why was it slow at two?" and get an answer from two weeks of history.
+
+</td>
+</tr>
+</table>
+
+<p align="center">
+  <img src="docs/images/processes-light.png" width="270" alt="The list of everything running">
+  <img src="docs/images/activity-light.png" width="270" alt="Everything Headroom did by itself, with reasons">
+  <img src="docs/images/system-light.png" width="270" alt="Memory, processor and disk in full">
+</p>
+
+### What it does by itself
+
+Everything automatic is listed on the Rules page, can be switched off, and is written to the Activity page with its reason.
+
+| Rule | Default | What happens |
+|---|---|---|
+| Make builds take turns | on, 2 at once | An agent's heavy build waits until a slot is free, at most 8 minutes |
+| Pause work when memory runs short | on | The heaviest agent's builds and test browsers are frozen, then resumed when there is room, after 5 minutes at most |
+| End servers nobody uses | off | Dev servers with nothing connected for 2 hours are ended |
+| Shut down simulators nobody uses | off | Simulators unused for 4 hours are shut down |
+| Clean up every day | off | Removes what a fresh disk scan marks safe |
+
+A project on the "Left alone" list is never held, paused or ended. More in [docs/automation.md](docs/automation.md).
 
 ## Install
 
+Requires macOS 15 or later and Xcode 16 (Swift 6). There is no prebuilt download yet.
+
 ```sh
-scripts/bundle.sh --install   # ~/Applications/Headroom.app and ~/.local/bin/headroom
-headroom install-hook         # add the build gate to Claude Code (uninstall-hook removes it)
+git clone https://github.com/petterblaasmo/headroom.git
+cd headroom
+scripts/bundle.sh --install   # builds, then installs ~/Applications/Headroom.app and ~/.local/bin/headroom
+headroom install-hook         # optional: add the build gate to Claude Code
 ```
 
-Claude is reached through your Claude Code login. `headroom set-key` stores an Anthropic API key in the keychain instead.
+The app lives in the menu bar as a gauge that follows memory use, and says "Slow" while the Mac lags. The explanations and the Ask box use Claude through your Claude Code login; `headroom set-key` stores an Anthropic API key in the keychain instead. Without either, everything else still works.
 
-## CLI
+To remove it:
+
+```sh
+headroom uninstall-hook
+pkill -x HeadroomApp
+rm -rf ~/Applications/Headroom.app ~/.local/bin/headroom ~/Library/Application\ Support/Headroom
+```
+
+## Command line
 
 | Command | What it does |
 |---|---|
 | `headroom status [--json]` | What is slowing the Mac down right now |
 | `headroom explain` | Claude's diagnosis and suggested actions |
-| `headroom ask "why was it slow at two?"` | Answer from the recorded history |
-| `headroom history [--hours N]` | The minute history the app recorded, and its slow moments |
+| `headroom ask "why was it slow at two?"` | An answer from the recorded history |
+| `headroom history [--hours N]` | The minute history and its slow moments |
 | `headroom disk [--advise]` | Scan for space to free, optionally with Claude's picks |
-| `headroom clean PATH… \| --safe [--yes]` | Remove items from the last scan (dry run without `--yes`) |
+| `headroom clean PATH… \| --safe [--yes]` | Remove items from the last scan (a dry run without `--yes`) |
 | `headroom gate-status` | Build slots, reservations and waiting agents |
-| `headroom mcp` | MCP server with a `machine_status` tool for agents |
+| `headroom gate-pass <project> \| --all` | Let waiting builds start now |
+| `headroom mcp` | An MCP server with a `machine_status` tool, so agents can check before a heavy build |
 
-## What it will and won't remove
+The full reference is in [docs/cli.md](docs/cli.md).
 
-- A worktree goes whole only when its PR is merged or closed (or HEAD is already in main), it has no uncommitted changes, nothing has used it for 3 days and no process is working in it. It goes through `git worktree remove` without `--force`; the branch and its commits stay.
-- Build output (`.build`, `node_modules`, `.next`…) is deleted only while git still ignores it and tracks nothing inside.
-- Anything used in the last day, or with a process in it, is kept. Nothing is removed without a confirm.
-- Sizes are what deleting frees: APFS clones and hard links shared with other files don't count.
+## Safety
+
+- **Pausing** sends `SIGSTOP` to builds and test browsers only, never to the agent. If Headroom crashes, the next launch resumes whatever it left frozen.
+- **The build gate fails open.** If Headroom is not installed any more, the build simply runs. If the wait runs out, the agent is told why and can run it again.
+- **Nothing is deleted without a confirm**, and the daily clean is off until you switch it on. A worktree is removed only when its pull request is merged or closed, it has no uncommitted changes, and nothing has used it for three days. It goes through `git worktree remove` without `--force`, so the branch and its commits stay.
+- **The app that hosts your agents** is never offered as something to quit.
 
 ## Privacy
 
-Claude sees process, project and branch names and numbers. Disk scans reach Claude as short references, without file paths. History stays in `~/Library/Application Support/Headroom/history.sqlite` and is pruned after 14 days.
+Headroom runs locally and has no telemetry. When you use the explanations or the Ask box, Claude receives process, project and branch names with their figures. Disk scans reach Claude as short references without file paths. History stays in `~/Library/Application Support/Headroom/` and is pruned after 14 days. Details in [docs/privacy.md](docs/privacy.md).
+
+## Documentation
+
+| Page | What is in it |
+|---|---|
+| [How it works](docs/how-it-works.md) | Sampling, grouping processes into causes, the rules that decide what is slow |
+| [Build gate](docs/build-gate.md) | The Claude Code hook, which commands count as heavy, slots and waiting |
+| [Automation](docs/automation.md) | Every rule, its default, and the settings file |
+| [Command line](docs/cli.md) | Every command with examples |
+| [Privacy](docs/privacy.md) | What stays on the Mac and what Claude sees |
+| [Contributing](CONTRIBUTING.md) | Building, testing and rendering screenshots |
+
+## Licence
+
+[MIT](LICENSE)
