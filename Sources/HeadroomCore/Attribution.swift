@@ -73,7 +73,7 @@ public enum Known {
 
 public enum Attribution {
     /// Groups raw processes into the things a person would name as the cause:
-    /// "an agent's Swift build in worktree X", "Lun Mail", "sourcekit-lsp".
+    /// "an agent's Swift build in worktree X", "Mail", "sourcekit-lsp".
     public static func causes(
         processes: [ProcessSample],
         repo: (String) -> RepoInfo?,
@@ -212,7 +212,11 @@ public enum Attribution {
                 taskPIDs: group.tasks.sorted(),
                 // An app left open does nothing; one somebody or some test is using keeps the processor a little busy.
                 clients: apps.cpu >= Simulators.busyCPU ? apps.names.count : 0,
-                age: group.kind == .simulator ? group.anchor.age : 0
+                // An app's age is how long it has been open.
+                age: group.kind == .simulator || group.kind == .app ? group.anchor.age : 0,
+                parts: group.members.sorted { ($0.footprint, $0.pid) > ($1.footprint, $1.pid) }.prefix(6).map {
+                    ProcessPart(pid: $0.pid, name: $0.displayName, footprint: $0.footprint, cpuPercent: $0.cpuPercent)
+                }
             )
         }
         .sorted { ($0.footprint, $0.cpuPercent) > ($1.footprint, $1.cpuPercent) }

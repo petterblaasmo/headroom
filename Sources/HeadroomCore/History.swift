@@ -17,7 +17,7 @@ public struct MinuteRow: Codable, Sendable, Equatable {
     public var builds: Int
     /// Warning and critical findings at the minute's worst sample.
     public var findings: [String]
-    /// The biggest causes at that sample, e.g. "Swift build · Lun · feat/x: 5.5 GB, 420% CPU".
+    /// The biggest causes at that sample, e.g. "Swift build · my-app · feat/x: 5.5 GB, 420% CPU".
     public var top: [String]
 
     public init(minute: Date, memoryUsed: Double, swapUsedGB: Double, swapMBps: Double, cpuUser: Double, cpuKernel: Double,

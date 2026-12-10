@@ -23,7 +23,8 @@ public enum Demo {
             Cause(id: "build:\(pid)", kind: .build, title: "Swift build",
                   detail: "my-app · \(branch)" + (agent ? " · claude agent" : ""), anchorPID: pid,
                   pids: Array(pid...(pid + 14)), repo: repo(branch), agentName: agent ? "claude" : nil, appPath: nil,
-                  footprint: memory, cpuPercent: 420, diskWritePerSec: 0)
+                  footprint: memory, cpuPercent: 420, diskWritePerSec: 0,
+                  parts: (0..<3).map { ProcessPart(pid: pid + 1 + Int32($0), name: "swift-frontend", footprint: memory / UInt64(4 + $0), cpuPercent: 98) })
         }
         func agent(_ pid: Int32, _ branch: String) -> Cause {
             Cause(id: "agent:\(pid)", kind: .agent, title: "Claude agent", detail: "my-app · \(branch)", anchorPID: pid,

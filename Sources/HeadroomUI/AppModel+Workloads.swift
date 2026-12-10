@@ -145,3 +145,36 @@ extension AppModel {
         }
     }
 }
+
+/// Doing what the first page suggests.
+extension AppModel {
+    public func perform(_ suggestion: Suggestion) {
+        guard let snapshot else { return }
+        switch suggestion.kind {
+        case .simulator:
+            if let simulator = snapshot.cause(suggestion.id) { shutDown(simulator) }
+        case .servers:
+            endLeftovers(of: suggestion.subjects.compactMap(snapshot.workload))
+        case .app:
+            if let app = snapshot.cause(suggestion.id) { restart(app) }
+        }
+    }
+
+    /// Asks an app to quit and opens it again once it has. It may stop to ask about unsaved work, and it is
+    /// only opened again after it has really gone; if the person cancels, nothing more happens.
+    public func restart(_ app: Cause) {
+        guard let path = app.appPath, let running = NSRunningApplication(processIdentifier: app.anchorPID) else { return }
+        notice = nil
+        guard running.terminate() else {
+            notice = "\(app.title) didn’t quit."
+            return
+        }
+        show(toast: "Restarting \(app.title)")
+        Task {
+            for _ in 0..<240 where !running.isTerminated { try? await Task.sleep(for: .milliseconds(500)) }
+            guard running.isTerminated else { return }
+            _ = try? await NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: NSWorkspace.OpenConfiguration())
+            await refresh()
+        }
+    }
+}

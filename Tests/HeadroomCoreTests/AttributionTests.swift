@@ -2,12 +2,12 @@ import Foundation
 import Testing
 @testable import HeadroomCore
 
-private let worktree = "/Users/me/.t3/worktrees/Lun/t3-07dd0356"
-private let repo = RepoInfo(root: worktree, project: "Lun", branch: "feat/export", isWorktree: true)
+private let worktree = "/Users/me/.t3/worktrees/Acme/t3-0a1b2c3d"
+private let repo = RepoInfo(root: worktree, project: "Acme", branch: "feat/export", isWorktree: true)
 private let gb: UInt64 = 1_073_741_824
 
 /// The process tree from the incident this app was built for: T3 Code runs a Claude agent,
-/// the agent runs `swift build`, sourcekit-lsp runs its own index build, and Lun Mail has a stuck web page.
+/// the agent runs `swift build`, sourcekit-lsp runs its own index build, and Acme Mail has a stuck web page.
 private func incidentTree() -> [ProcessSample] {
     [
         ProcessSample(pid: 1365, ppid: 1, execName: "T3 Code (Nightly)", path: "/Applications/T3 Code (Nightly).app/Contents/MacOS/T3 Code (Nightly)", footprint: gb),
@@ -21,7 +21,7 @@ private func incidentTree() -> [ProcessSample] {
         ProcessSample(pid: 21351, ppid: 15498, execName: "sourcekit-lsp", path: "/x/sourcekit-lsp", responsiblePID: 1365, cwd: worktree, footprint: gb / 5),
         ProcessSample(pid: 25633, ppid: 21351, execName: "swift-build", path: "/x/swift-build", responsiblePID: 1365, args: ["swift-build", "--package-path", worktree], footprint: gb / 10),
         ProcessSample(pid: 25700, ppid: 25633, execName: "swift-frontend", path: "/x/swift-frontend", responsiblePID: 1365, footprint: gb, cpuPercent: 90),
-        ProcessSample(pid: 37327, ppid: 1, execName: "LunMail", path: "/Applications/Lun Mail.app/Contents/MacOS/LunMail", footprint: gb / 10),
+        ProcessSample(pid: 37327, ppid: 1, execName: "AcmeMail", path: "/Applications/Acme Mail.app/Contents/MacOS/AcmeMail", footprint: gb / 10),
         ProcessSample(pid: 37418, ppid: 1, execName: "com.apple.WebKit.WebContent", path: "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.WebContent.xpc/Contents/MacOS/com.apple.WebKit.WebContent", responsiblePID: 37327, footprint: gb / 2, cpuPercent: 157, cpuTime: 124_000, age: 180_000),
         ProcessSample(pid: 168, ppid: 1, uid: 88, execName: "WindowServer", path: "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer", footprint: gb),
     ]
@@ -38,7 +38,7 @@ private func causes(_ processes: [ProcessSample] = incidentTree()) -> [Cause] {
     #expect(Set(build.pids) == [18234, 19560, 19561, 19562])
     #expect(build.footprint == gb / 10 + 4 * gb + gb / 10)
     #expect(build.agentName == "claude")
-    #expect(build.detail == "Lun · feat/export · claude agent")
+    #expect(build.detail == "Acme · feat/export · claude agent")
 }
 
 @Test func languageServerBuildIsLabelledAsIndexBuild() throws {
@@ -59,7 +59,7 @@ private func causes(_ processes: [ProcessSample] = incidentTree()) -> [Cause] {
 }
 
 @Test func webKitServicesBelongToTheAppResponsibleForThem() throws {
-    let mail = try #require(causes().first { $0.title == "Lun Mail" })
+    let mail = try #require(causes().first { $0.title == "Acme Mail" })
     #expect(mail.kind == .app)
     #expect(Set(mail.pids) == [37327, 37418])
     #expect(mail.anchorPID == 37327)
@@ -95,8 +95,8 @@ private func causes(_ processes: [ProcessSample] = incidentTree()) -> [Cause] {
 
 @Test func repoResolverReadsT3WorktreeLayout() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("headroom-\(UUID().uuidString)")
-    let main = root.appendingPathComponent("Lun/.git/worktrees/t3-abc")
-    let tree = root.appendingPathComponent(".t3/worktrees/Lun/t3-abc")
+    let main = root.appendingPathComponent("Acme/.git/worktrees/t3-abc")
+    let tree = root.appendingPathComponent(".t3/worktrees/Acme/t3-abc")
     try FileManager.default.createDirectory(at: main, withIntermediateDirectories: true)
     try FileManager.default.createDirectory(at: tree.appendingPathComponent("Sources"), withIntermediateDirectories: true)
     try "ref: refs/heads/feat/export\n".write(to: main.appendingPathComponent("HEAD"), atomically: true, encoding: .utf8)
@@ -104,7 +104,7 @@ private func causes(_ processes: [ProcessSample] = incidentTree()) -> [Cause] {
     defer { try? FileManager.default.removeItem(at: root) }
 
     let info = try #require(RepoResolver().resolve(tree.appendingPathComponent("Sources").path))
-    #expect(info.project == "Lun")
+    #expect(info.project == "Acme")
     #expect(info.branch == "feat/export")
     #expect(info.isWorktree)
 }
@@ -205,7 +205,7 @@ private func simulatorTree(app: Bool, cpu: Double = 0.3) -> [ProcessSample] {
     #expect(snapshot.simulators.count == 3)
     #expect(snapshot.unusedSimulators().map(\.id) == ["sim:left"])
     #expect(snapshot.unusedSimulators(after: 14_400).isEmpty)
-    #expect(snapshot.causes[0].simulatorLine == "Just booted · unused for 2 h")
+    #expect(snapshot.causes[0].simulatorLine == "Unused for 2 h · just booted")
     #expect(HistoryEvent(at: Date(), kind: .shutDown, subject: "iPhone 17 simulator", seconds: 7_200, bytes: 3 * gb,
                          note: "unused for 2 h").what == "Shut down, held 3.0 GB · unused for 2 h")
 }

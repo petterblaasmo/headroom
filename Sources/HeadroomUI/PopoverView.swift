@@ -20,7 +20,7 @@ public struct PopoverView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: Lun.space6) {
+        VStack(alignment: .leading, spacing: Lun.space4) {
             switch model.page {
             case .disk:
                 JanitorView(model: model)
@@ -32,9 +32,9 @@ public struct PopoverView: View {
             case .activity:
                 Tabs(model: model)
                 ActivityView(model: model)
-            case .servers:
+            case .processes:
                 Tabs(model: model)
-                ServersView(model: model)
+                ProcessesView(model: model)
             case .system:
                 Tabs(model: model)
                 SystemView(model: model)
@@ -71,6 +71,7 @@ public struct PopoverView: View {
         .onDisappear {
             model.confirmingAutoClean = false
             if model.cleaning == nil && !model.isAsking { model.page = .overview }
+            model.openItem = nil
         }
         // The copy is English; keep dates and numbers from switching to the system language.
         .environment(\.locale, Locale(identifier: "en_GB"))
@@ -86,40 +87,9 @@ public struct PopoverView: View {
         return min(contentHeight, windowHeight)
     }
 
-    /// "19 of 24 GB in use".
-    private func inUse(_ system: SystemStats) -> String {
-        let gb = 1_073_741_824.0
-        return "\(Int((Double(system.usedMemory) / gb).rounded())) of \(Int((Double(system.physicalMemory) / gb).rounded())) GB in use"
-    }
-
-    /// What the memory card has a row for; a pause of one of those shows there.
-    private var shownHolders: Set<String> {
-        Set(model.snapshot.map { MemoryBreakdown($0).holders.map(\.id) } ?? [])
-    }
-
     @ViewBuilder private var overview: some View {
         if let snapshot = model.snapshot {
-            let breakdown = MemoryBreakdown(snapshot)
-            VStack(alignment: .leading, spacing: Lun.space4) {
-                Hero(model: model, snapshot: snapshot)
-                // While it is making room the menu is about that; what the day added up to waits for calm.
-                if !strained, !model.tally.isEmpty {
-                    Button { model.page = .activity } label: { TallyCard(tally: model.tally) }
-                        .buttonStyle(.plain)
-                }
-            }
-            QueueCard(model: model, running: snapshot.builds.count)
-            VStack(alignment: .leading, spacing: Lun.space2) {
-                GroupLabel(text: "Agents and apps") {
-                    Text(inUse(snapshot.system))
-                        .font(Lun.callout)
-                        .foregroundStyle(Lun.muted)
-                        .monospacedDigit()
-                }
-                MemoryCard(model: model, breakdown: breakdown)
-            }
-            Today(model: model)
-            SpaceRow(model: model)
+            NowView(model: model, snapshot: snapshot)
         } else {
             ProgressView()
                 .controlSize(.small)
@@ -133,7 +103,7 @@ public struct PopoverView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 10)
             }
-            if let paused = model.pausedSummary(besides: shownHolders) {
+            if let paused = model.pausedSummary() {
                 Notice(text: paused, answer: "Resume") { model.resumePaused() }
             }
             HStack(spacing: Lun.space1) {
@@ -150,7 +120,7 @@ public struct PopoverView: View {
 struct Tabs: View {
     @Bindable var model: AppModel
 
-    static let all: [(page: AppModel.Page, name: String)] = [(.overview, "Now"), (.activity, "Activity"), (.servers, "Servers"), (.system, "System"), (.rules, "Rules")]
+    static let all: [(page: AppModel.Page, name: String)] = [(.overview, "Now"), (.processes, "Processes"), (.activity, "Activity"), (.rules, "Rules")]
 
     var body: some View {
         HStack(spacing: Lun.space1) {
@@ -160,7 +130,8 @@ struct Tabs: View {
                     .buttonStyle(.plain)
                     .font(Lun.calloutLabel)
                     .foregroundStyle(chosen ? Lun.ink : Lun.muted)
-                    .padding(.horizontal, 10)
+                    .fixedSize()
+                    .padding(.horizontal, 9)
                     .frame(height: 24)
                     .background(chosen ? Lun.wash : .clear, in: Capsule())
                     .contentShape(Capsule())
@@ -209,7 +180,9 @@ struct ActivityView: View {
                     .foregroundStyle(Lun.muted)
             }
             .padding(.horizontal, Lun.space4)
-            BoundedScroll(maxHeight: 440) {
+            if !model.tally.isEmpty { TallyCard(tally: model.tally) }
+            Today(model: model)
+            BoundedScroll(maxHeight: 360) {
                 VStack(alignment: .leading, spacing: Lun.space4) {
                     ForEach(days) { day in
                         VStack(alignment: .leading, spacing: Lun.space2) {
@@ -283,112 +256,6 @@ struct ActivityView: View {
 
 // MARK: - Now
 
-/// One line on top: what Headroom has paused, that the Mac is short of memory, or how the day has gone.
-/// While the Mac lags, also how long, one sentence on why, and at most two things to do about it.
-struct Hero: View {
-    let model: AppModel
-    let snapshot: Snapshot
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Lun.space3) {
-            VStack(alignment: .leading, spacing: Lun.space1) {
-                HStack(spacing: Lun.space15) {
-                    if let since = model.slowSince {
-                        Circle().fill(Lun.unsafe).frame(width: 6, height: 6)
-                        Text("Slow for \(Format.minutes(snapshot.system.timestamp.timeIntervalSince(since)))")
-                            .foregroundStyle(Lun.unsafe)
-                        Spacer()
-                        ClaudeControl(model: model)
-                    } else if !model.holds.isEmpty {
-                        Circle().fill(Lun.slow).frame(width: 6, height: 6)
-                        Text("Making room").foregroundStyle(Lun.muted)
-                    } else {
-                        Text("Keeping up").foregroundStyle(Lun.muted)
-                    }
-                }
-                .font(Lun.calloutLabel)
-                .monospacedDigit()
-                .frame(height: 22)
-                Text(title)
-                    .font(Lun.hero)
-                    .tracking(-0.5)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                if let line {
-                    Text(line)
-                        .font(Lun.body)
-                        .foregroundStyle(Lun.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            if model.slowSince != nil {
-                Text(headline)
-                    .font(Lun.title3)
-                    .fixedSize(horizontal: false, vertical: true)
-                if !actions.isEmpty {
-                    Flow {
-                        ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
-                            Button(action.label) { model.perform(action) }
-                                .buttonStyle(LunButtonStyle(kind: index == 0 ? .filled : .tinted))
-                        }
-                    }
-                }
-                if let error = model.diagnosisError {
-                    Text(error)
-                        .font(Lun.callout)
-                        .foregroundStyle(Lun.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-        .padding(.horizontal, Lun.space4)
-        .padding(.top, Lun.space2)
-    }
-
-    /// What Headroom did about it comes before why it was needed.
-    private var title: String {
-        switch model.holds.count {
-        case 0: break
-        case 1: return "Paused one agent’s work"
-        default: return "Paused \(model.holds.count) agents’ work"
-        }
-        if model.slowSince != nil { return "Short of memory" }
-        let slow = model.moments.map(\.duration).reduce(0, +)
-        return slow > 0 ? "\(Format.minutes(slow)) slow today" : "Not slow today"
-    }
-
-    private var line: String? {
-        if let hold = model.holds.first { return model.holds.count == 1 ? hold.sentence : together }
-        guard model.slowSince == nil else { return nil }
-        // Holding a build in line and pausing one are both Headroom stepping in.
-        switch model.tally.buildsHeld + model.tally.pauses {
-        case 0: return nil
-        case 1: return "Headroom stepped in once."
-        case 2: return "Headroom stepped in twice."
-        case let times: return "Headroom stepped in \(times) times."
-        }
-    }
-
-    private var warnings: [Finding] { snapshot.findings.filter { $0.severity >= .warning } }
-
-    private var together: String {
-        let bytes = model.holds.reduce(0) { $0 + $1.bytes }
-        return "Together they held \(Format.bytes(bytes)). They carry on one at a time when there is room."
-    }
-
-    private var headline: String {
-        model.diagnosis?.headline ?? warnings.first?.title ?? "Memory is running low"
-    }
-
-    private var actions: [SuggestedAction] {
-        let all = model.diagnosis != nil ? model.diagnosisActions : warnings.flatMap(\.actions)
-        return Array(all.filter { action in
-            action.kind != .pause || !(action.causeID.map(model.isPaused(causeID:)) ?? false)
-        }.prefix(2))
-    }
-}
-
 /// What Headroom did today, as three numbers side by side.
 struct TallyCard: View {
     let tally: DayTally
@@ -438,33 +305,52 @@ struct TallyCard: View {
     }
 }
 
-/// The builds Headroom is holding back right now, each with the way past it.
+/// The builds Headroom is holding back right now: one row, which opens to each build and the way past it.
 struct QueueCard: View {
     let model: AppModel
     let running: Int
+    @State private var shows = false
 
     var body: some View {
         let waiting = model.gateState.waiting
         if !waiting.isEmpty {
-            VStack(alignment: .leading, spacing: Lun.space2) {
-                GroupLabel(text: waiting.count == 1 ? "1 build waiting for a turn" : "\(waiting.count) builds waiting for a turn") {
-                    Text("\(running) of \(model.settings.maxConcurrentBuilds) running")
-                        .font(Lun.callout)
-                        .foregroundStyle(Lun.muted)
-                        .monospacedDigit()
-                }
-                RowGroup(data: waiting.map(Waiting.init)) { item in
-                    HStack(spacing: Lun.space3) {
-                        RowText(title: item.ticket.name, line: line(item.ticket))
-                        Spacer(minLength: 0)
-                        Button("Run now") { model.letThrough(item.ticket) }
-                            .buttonStyle(LunButtonStyle(small: true))
-                            .help("Start It Now, Whatever Else Is Running")
+            VStack(spacing: 0) {
+                Button { shows.toggle() } label: {
+                    HStack(spacing: Lun.space2) {
+                        FadingLine(text: waiting.count == 1 ? "1 build waiting for a turn" : "\(waiting.count) builds waiting for a turn")
+                        Text("\(running) of \(model.settings.maxConcurrentBuilds) running")
+                            .font(Lun.callout)
+                            .foregroundStyle(Lun.muted)
+                            .monospacedDigit()
+                            .fixedSize()
+                        Image(systemName: shows ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(Lun.faint)
+                            .frame(width: 10)
                     }
-                    .lunRow()
-                    .help(item.ticket.reason.map { "Waiting because \($0)" } ?? "")
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, Lun.space4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Show the Builds That Are Waiting")
+                if shows {
+                    ForEach(waiting.map(Waiting.init)) { item in
+                        Hairline().padding(.horizontal, Lun.space4)
+                        HStack(spacing: Lun.space3) {
+                            RowText(title: item.ticket.name, line: line(item.ticket))
+                            Spacer(minLength: 0)
+                            Button("Run now") { model.letThrough(item.ticket) }
+                                .buttonStyle(LunButtonStyle(small: true))
+                                .help("Start It Now, Whatever Else Is Running")
+                        }
+                        .padding(.vertical, 10)
+                        .padding(.horizontal, Lun.space4)
+                        .help(item.ticket.reason.map { "Waiting because \($0)" } ?? "")
+                    }
                 }
             }
+            .lunCard()
         }
     }
 
@@ -588,41 +474,6 @@ struct MomentRow: View {
         .animation(Lun.quick, value: hovering)
         .onHover { hovering = $0 }
         .help("Ask Claude About This")
-    }
-}
-
-// MARK: - Space
-
-/// Shown once the disk scan has found something to free; the list is behind it.
-struct SpaceRow: View {
-    let model: AppModel
-    @State private var hovering = false
-
-    var body: some View {
-        if model.isScanning || (model.diskReport?.bytes(.safe) ?? 0) > 0 {
-            Button { model.page = .disk } label: {
-                HStack(spacing: Lun.space3) {
-                    RowText(title: "Free up space", line: line)
-                    Text("Review…")
-                        .font(Lun.calloutLabel)
-                        .padding(.horizontal, 10)
-                        .frame(height: 22)
-                        .background(Lun.wash, in: Capsule())
-                }
-                .lunRow()
-                .background(hovering ? Lun.hover : .clear)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .lunCard()
-            .animation(Lun.quick, value: hovering)
-            .onHover { hovering = $0 }
-        }
-    }
-
-    private var line: String {
-        if model.isScanning { return "Looking through your checkouts" }
-        return "\(Format.bytes(model.diskReport?.bytes(.safe) ?? 0)) can go"
     }
 }
 
