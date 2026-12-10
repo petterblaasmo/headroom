@@ -29,12 +29,14 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
     public var ports: [Int]
     /// The connections open to those ports: browser tabs showing a page of theirs, and anything else talking to them.
     public var clients: Int
+    /// How long its oldest server has been running.
+    public var serverAge: TimeInterval
     /// Seconds since anything here last used the CPU or had a client, for as long as this monitor has been watching.
     public var quietFor: TimeInterval
 
     public init(id: String, title: String, project: String? = nil, footprint: UInt64, cpuPercent: Double,
                 agentIDs: [String] = [], buildIDs: [String] = [], browserIDs: [String] = [], serverIDs: [String] = [],
-                otherIDs: [String] = [], ports: [Int] = [], clients: Int = 0, quietFor: TimeInterval = 0) {
+                otherIDs: [String] = [], ports: [Int] = [], clients: Int = 0, serverAge: TimeInterval = 0, quietFor: TimeInterval = 0) {
         self.id = id
         self.title = title
         self.project = project ?? title
@@ -47,6 +49,7 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
         self.otherIDs = otherIDs
         self.ports = ports
         self.clients = clients
+        self.serverAge = serverAge
         self.quietFor = quietFor
     }
 
@@ -58,6 +61,15 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
         guard !serverIDs.isEmpty, buildIDs.isEmpty, quietFor >= enough else { return [] }
         return serverIDs + browserIDs
     }
+    /// What its servers are doing, for a list of servers: "port 3000 · up 2 d 9 h · idle for 2 h".
+    public var serverLine: String {
+        let port = ports.isEmpty ? nil : (ports.count == 1 ? "port " : "ports ") + ports.map(String.init).joined(separator: ", ")
+        let up = serverAge >= 60 ? "up \(Format.duration(serverAge))" : nil
+        let use = clients > 0 ? "\(clients) connected" : quietFor >= 300 ? "idle for \(Format.minutes(quietFor))"
+            : ports.isEmpty ? nil : "nothing connected"
+        return [port, up, use].compactMap { $0 }.joined(separator: " · ")
+    }
+
     /// Nothing but leftovers: no agent is around to miss them.
     public var isLeftover: Bool { agentIDs.isEmpty && !leftoverIDs.isEmpty }
 
@@ -119,7 +131,7 @@ public enum Workloads {
                             cpuPercent: group.reduce(0) { $0 + $1.cpuPercent },
                             agentIDs: ids(.agent), buildIDs: ids(.build), browserIDs: ids(.browser), serverIDs: ids(.server),
                             otherIDs: ids(.languageServer), ports: Set(group.flatMap(\.ports)).sorted(),
-                            clients: group.reduce(0) { $0 + $1.clients })
+                            clients: group.reduce(0) { $0 + $1.clients }, serverAge: group.map(\.age).max() ?? 0)
         }
         .sorted { ($0.footprint, $0.id) > ($1.footprint, $1.id) }
     }
@@ -201,6 +213,16 @@ extension Snapshot {
     /// The memory a workload's builds and test browsers hold.
     public func toolBytes(_ workload: Workload) -> UInt64 {
         (workload.buildIDs + workload.browserIDs).reduce(0) { $0 + (cause($1)?.footprint ?? 0) }
+    }
+
+    /// The processes of a workload's servers.
+    public func servers(_ workload: Workload) -> [Int32] {
+        workload.serverIDs.flatMap { cause($0)?.pids ?? [] }.sorted()
+    }
+
+    /// The memory a workload's servers hold.
+    public func serverBytes(_ workload: Workload) -> UInt64 {
+        workload.serverIDs.reduce(0) { $0 + (cause($1)?.footprint ?? 0) }
     }
 
     /// The processes behind a workload's leftovers.

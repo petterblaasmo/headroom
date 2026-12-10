@@ -32,6 +32,9 @@ public struct PopoverView: View {
             case .activity:
                 Tabs(model: model)
                 ActivityView(model: model)
+            case .servers:
+                Tabs(model: model)
+                ServersView(model: model)
             case .rules:
                 Tabs(model: model)
                 RulesView(model: model)
@@ -144,7 +147,7 @@ public struct PopoverView: View {
 struct Tabs: View {
     @Bindable var model: AppModel
 
-    static let all: [(page: AppModel.Page, name: String)] = [(.overview, "Now"), (.activity, "Activity"), (.rules, "Rules")]
+    static let all: [(page: AppModel.Page, name: String)] = [(.overview, "Now"), (.activity, "Activity"), (.servers, "Servers"), (.rules, "Rules")]
 
     var body: some View {
         HStack(spacing: Lun.space1) {
@@ -269,6 +272,7 @@ struct ActivityView: View {
         case .hold: "hourglass"
         case .pause: "pause.fill"
         case .freed: "trash"
+        case .ended: "xmark"
         }
     }
 }

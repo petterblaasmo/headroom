@@ -182,14 +182,17 @@ public struct Cause: Codable, Sendable, Identifiable, Hashable {
     /// For a server: the connections open to those ports right now. A page open in a browser holds one for
     /// as long as it is open, so none means nobody is looking at what it serves.
     public var clients: Int
+    /// For a server: how long it has been running, in seconds.
+    public var age: TimeInterval
 
     public init(id: String, kind: CauseKind, title: String, detail: String, anchorPID: Int32, pids: [Int32], repo: RepoInfo?, agentName: String?, appPath: String?, footprint: UInt64, cpuPercent: Double, diskWritePerSec: Double,
-                agentPID: Int32? = nil, directory: String? = nil, taskPIDs: [Int32] = [], ports: [Int] = [], clients: Int = 0) {
+                agentPID: Int32? = nil, directory: String? = nil, taskPIDs: [Int32] = [], ports: [Int] = [], clients: Int = 0, age: TimeInterval = 0) {
         self.agentPID = agentPID
         self.directory = directory
         self.taskPIDs = taskPIDs
         self.ports = ports
         self.clients = clients
+        self.age = age
         self.id = id
         self.kind = kind
         self.title = title

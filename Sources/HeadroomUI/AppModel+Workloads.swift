@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import HeadroomCore
 
@@ -49,11 +50,57 @@ extension AppModel {
         let pids = workloads.flatMap(snapshot.leftovers)
         guard !pids.isEmpty else { return }
         notice = nil
-        for workload in workloads { paused[workload.id] = nil }
+        for workload in workloads {
+            paused[workload.id] = nil
+            record(ended: workload, in: snapshot, note: "ended by you")
+        }
         Task {
             await ProcessControl.terminate(pids)
             await refresh()
         }
         show(toast: workloads.count == 1 ? "Ending dev server" : "Ending \(workloads.count) dev servers")
+    }
+
+    /// Ends one workload's dev servers, in use or not: the person asked.
+    public func endServers(of workload: Workload) {
+        guard let snapshot else { return }
+        let pids = snapshot.servers(workload)
+        guard !pids.isEmpty else { return }
+        notice = nil
+        record(ended: workload, in: snapshot, note: "ended by you")
+        Task {
+            await ProcessControl.terminate(pids)
+            await refresh()
+        }
+        show(toast: "Ending dev server")
+    }
+
+    /// Opens what a server serves in the browser.
+    public func open(port: Int) {
+        guard let url = URL(string: "http://localhost:\(port)") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    /// Switched on, ends the dev servers nothing has been connected to for the time the rule gives. Only ones
+    /// with no agent beside them, and never a project that is left alone.
+    func considerServers(_ next: Snapshot, enabled: Bool? = nil, after: TimeInterval? = nil) {
+        endingServers = endingServers.filter { next.workload($0) != nil }
+        guard actsOnProcesses, enabled ?? settings.endsServers else { return }
+        for workload in next.workloads where workload.isLeftover && !workload.ports.isEmpty
+            && workload.quietFor >= after ?? settings.endServersAfter && !endingServers.contains(workload.id)
+            && !settings.leavesAlone(workload.project) {
+            let pids = next.leftovers(workload)
+            guard !pids.isEmpty else { continue }
+            endingServers.insert(workload.id)
+            record(ended: workload, in: next, note: "nothing connected for \(Format.minutes(workload.quietFor))")
+            Task { await ProcessControl.terminate(pids) }
+        }
+    }
+
+    private func record(ended workload: Workload, in snapshot: Snapshot, note: String) {
+        guard recordsHistory else { return }
+        let event = HistoryEvent(at: snapshot.system.timestamp, kind: .ended, subject: workload.title,
+                                 seconds: workload.quietFor, bytes: snapshot.serverBytes(workload), note: note)
+        reloadToday { $0.record(event) }
     }
 }

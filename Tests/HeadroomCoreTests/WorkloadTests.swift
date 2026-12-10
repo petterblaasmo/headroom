@@ -274,3 +274,23 @@ private func snapshot(_ causes: [Cause]) -> Snapshot {
     #expect(Workloads.title(of: [server, left, browser], besideOthers: false) == "Dev servers")
     #expect(Workloads.title(of: [browser], besideOthers: true) == "Other test browsers")
 }
+
+@Test func aServersLineSaysWhereItAnswersHowLongItHasRunAndWhoIsConnected() {
+    var work = Workload(id: "work:/w", title: "shop", footprint: gb, cpuPercent: 0, serverIDs: ["server:/w"], ports: [3000],
+                        clients: 2, serverAge: 2 * 86_400 + 9 * 3_600)
+    #expect(work.serverLine == "port 3000 · up 2 d 9 h · 2 connected")
+    work.clients = 0
+    #expect(work.serverLine == "port 3000 · up 2 d 9 h · nothing connected")
+    work.quietFor = 7_200
+    #expect(work.serverLine == "port 3000 · up 2 d 9 h · idle for 2 h")
+    work.ports = []
+    work.serverAge = 20
+    #expect(work.serverLine == "idle for 2 h")
+    #expect(HistoryEvent(at: Date(), kind: .ended, subject: "shop", seconds: 7_200, bytes: gb, note: "nothing connected for 2 h").what
+        == "Dev server ended, held 1.0 GB · nothing connected for 2 h")
+    var settings = HeadroomSettings()
+    #expect(!settings.endsServers)
+    #expect(settings.endServersAfter == 7_200)
+    settings.autoEndServers = true
+    #expect(settings.endsServers)
+}

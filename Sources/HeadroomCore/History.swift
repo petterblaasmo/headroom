@@ -84,6 +84,8 @@ public struct HistoryEvent: Sendable, Equatable {
         case hold
         /// Removed `bytes` from the disk.
         case freed
+        /// Ended a dev server that held `bytes` and had gone unused for `seconds`.
+        case ended
     }
 
     public var at: Date
@@ -114,6 +116,7 @@ public struct HistoryEvent: Sendable, Equatable {
         case .hold: done = "Build waited \(Format.duration(seconds))"
         case .pause: done = "Paused for \(Format.duration(seconds))" + (bytes > 0 ? ", held \(Format.bytes(bytes))" : "")
         case .freed: done = "Freed \(Format.bytes(bytes))"
+        case .ended: done = "Dev server ended" + (bytes > 0 ? ", held \(Format.bytes(bytes))" : "")
         }
         let why = kind == .freed ? subject : note
         return why.isEmpty ? done : "\(done) · \(why)"
@@ -150,6 +153,8 @@ public struct DayTally: Sendable, Equatable {
                 pausedSeconds += event.seconds
             case .freed:
                 freedBytes += event.bytes
+            case .ended:
+                break
             }
         }
     }

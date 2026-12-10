@@ -50,7 +50,9 @@ public actor Monitor {
         let system = sampleSystem()
         let processes = sampleProcesses()
         var causes = Attribution.causes(processes: processes, repo: { [repos] in repos.resolve($0) })
+        let ages = Dictionary(processes.map { ($0.pid, $0.age) }, uniquingKeysWith: { first, _ in first })
         for index in causes.indices where causes[index].kind == .server {
+            causes[index].age = causes[index].pids.compactMap { ages[$0] }.max() ?? 0
             let sockets = causes[index].pids.map(Sys.tcpSockets)
             let ports = sockets.reduce(into: Set<Int>()) { $0.formUnion($1.listening) }
             causes[index].ports = ports.sorted()

@@ -51,6 +51,8 @@ struct RulesView: View {
                 }
             }
 
+            group("Dev servers") { ServerRule(model: model) }
+
             group("Disk") {
                 rule("Clean up every day", "Finished worktrees, idle build folders and caches unused for a week.") {
                     LunSwitch(isOn: Binding { model.settings.cleansUp } set: { on in
@@ -187,5 +189,33 @@ struct Choice: View {
             .padding(.horizontal, 10)
             .frame(height: 22)
             .background(Lun.wash, in: Capsule())
+    }
+}
+
+/// The switch for ending unused dev servers, and how long unused means. On the Rules page and under the
+/// list of servers.
+struct ServerRule: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        row("End servers nobody uses", "Dev servers with nothing connected and no agent beside them are ended by themselves.") {
+            LunSwitch(isOn: Binding { model.settings.endsServers } set: { model.settings.autoEndServers = $0 })
+        }
+        if model.settings.endsServers {
+            Hairline().padding(.horizontal, Lun.space4)
+            row("After", "How long nothing must have been connected.") {
+                Choice(value: Binding { Int(model.settings.endServersAfter) } set: { model.settings.endServersAfterSeconds = $0 },
+                       options: [1_800, 3_600, 7_200, 14_400, 28_800]) { Format.duration(Double($0)) }
+            }
+        }
+    }
+
+    private func row(_ title: String, _ line: String, @ViewBuilder control: () -> some View) -> some View {
+        HStack(spacing: Lun.space3) {
+            RowText(title: title, line: line, lineLimit: 3)
+            Spacer(minLength: 0)
+            control()
+        }
+        .lunRow()
     }
 }

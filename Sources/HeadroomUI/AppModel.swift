@@ -27,6 +27,8 @@ public final class AppModel {
     @ObservationIgnored public var onlyWatches = false
     @ObservationIgnored var relief = Relief()
     @ObservationIgnored var lastReliefNotice: Date?
+    /// Workloads whose servers are being ended, so they are not ended twice while they shut down.
+    @ObservationIgnored var endingServers: Set<String> = []
     /// Something that went wrong with an action; stays until the next one.
     public var notice: String?
     /// Two or three words confirming what just happened; leaves by itself.
@@ -52,7 +54,7 @@ public final class AppModel {
     public private(set) var gateState = BuildGate.State()
     public private(set) var hookInstalled = false
 
-    public enum Page: Sendable { case overview, activity, rules, disk, ask }
+    public enum Page: Sendable { case overview, activity, servers, rules, disk, ask }
     public var page = Page.overview
     // Disk janitor state; the logic is in AppModel+Disk.swift.
     public internal(set) var diskReport = DiskReport.load()
@@ -174,6 +176,7 @@ public final class AppModel {
         paused = paused.filter { _, pids in pids.contains(where: ProcessControl.isAlive) }
         pausedSince = pausedSince.filter { paused[$0.key] != nil }
         considerRelief(next)
+        considerServers(next)
         if let diagnosis {
             // Quitting or ending something Claude pointed at changes the picture, so its headline no longer holds.
             if diagnosisTargets.allSatisfy({ next.cause($0) != nil }) {

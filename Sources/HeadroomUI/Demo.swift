@@ -40,7 +40,7 @@ public enum Demo {
                             anchorPID: 700, pids: [700, 701, 702],
                             repo: RepoInfo(root: "/Users/you/Sites/website", project: "website", branch: "main", isWorktree: false),
                             agentName: nil, appPath: nil, footprint: 2 * gb + gb / 10, cpuPercent: 0.2, diskWritePerSec: 0,
-                            ports: [3000])
+                            ports: [3000], age: 26 * 3_600)
         let mail = Cause(id: "app:/System/Applications/Mail.app", kind: .app, title: "Mail", detail: "5 processes",
                          anchorPID: 900, pids: [900, 901], repo: nil, agentName: nil, appPath: "/System/Applications/Mail.app",
                          footprint: gb + gb / 2, cpuPercent: 160, diskWritePerSec: 0)
@@ -110,7 +110,8 @@ public enum Demo {
         let servers = snapshot.causes.filter { $0.kind == .agent }.enumerated().map { index, agent in
             Cause(id: "server:\(agent.repo?.root ?? agent.id)", kind: .server, title: "Dev server", detail: agent.detail,
                   anchorPID: Int32(800 + index * 10), pids: [Int32(800 + index * 10)], repo: agent.repo, agentName: "claude",
-                  appPath: nil, footprint: gb * 2 / 5, cpuPercent: 1, diskWritePerSec: 0, agentPID: agent.anchorPID)
+                  appPath: nil, footprint: gb * 2 / 5, cpuPercent: 1, diskWritePerSec: 0, agentPID: agent.anchorPID,
+                  ports: [3001 + index], clients: index == 1 ? 0 : 1 + index, age: Double(40 + index * 95) * 60)
         }
         snapshot.causes = [app("Xcode", 500, 4 * gb + gb * 3 / 5), app("Safari", 600, 2 * gb + gb * 3 / 5)]
             + snapshot.causes.filter { $0.kind != .build && $0.kind != .browser } + servers
