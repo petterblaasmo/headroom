@@ -233,3 +233,52 @@ import Testing
         #expect(advice.validated(against: report).map(\.id) == ["a", "b"])
     }
 }
+
+@Suite struct AutoCleanTests {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    func item(_ id: String, _ kind: CleanupKind, _ safety: CleanupSafety = .safe, idleDays: Double? = 10) -> CleanupItem {
+        CleanupItem(id: id, kind: kind, title: id, detail: "", path: "/x/\(id)", bytes: 1_073_741_824, safety: safety, reason: "",
+                    lastUsed: idleDays.map { now.addingTimeInterval(-$0 * 86_400) }, steps: [])
+    }
+
+    func report(_ items: [CleanupItem], age: TimeInterval = 60) -> DiskReport {
+        DiskReport(scannedAt: now.addingTimeInterval(-age), duration: 1, freeBytes: 0, totalBytes: 0, checkouts: 0, items: items)
+    }
+
+    @Test func itIsOffUntilSwitchedOnAndWaitsItsTurn() {
+        let fresh = report([item("a", .worktree)])
+        #expect(AutoClean.next(enabled: false, lastRun: nil, report: fresh, busy: false, now: now) == .wait)
+        #expect(AutoClean.next(enabled: true, lastRun: nil, report: fresh, busy: true, now: now) == .wait)
+        #expect(AutoClean.next(enabled: true, lastRun: now.addingTimeInterval(-3_600), report: fresh, busy: false, now: now) == .wait)
+        // The setting that carries it is off unless the file says otherwise.
+        #expect(!HeadroomSettings().cleansUp)
+    }
+
+    @Test func itScansAgainBeforeRemovingAnything() {
+        #expect(AutoClean.next(enabled: true, lastRun: nil, report: nil, busy: false, now: now) == .scan)
+        let stale = report([item("a", .worktree)], age: 3_600)
+        #expect(AutoClean.next(enabled: true, lastRun: nil, report: stale, busy: false, now: now) == .scan)
+        let fresh = report([item("a", .worktree)])
+        let yesterday = now.addingTimeInterval(-90_000)
+        #expect(AutoClean.next(enabled: true, lastRun: yesterday, report: fresh, busy: false, now: now) == .clean(fresh.items))
+    }
+
+    @Test func itTakesOnlyWhatIsSafeAndLeavesFreshCaches() {
+        let items = [
+            item("merged", .worktree, idleDays: 3), item("output", .buildOutput, idleDays: 2),
+            item("dirty-extras", .worktree, .check), item("in-use", .buildOutput, .keep),
+            item("derived-today", .xcode, idleDays: 0.5), item("derived-old", .xcode, idleDays: 9),
+            item("npm-yesterday", .cache, idleDays: 1), item("pip-old", .cache, idleDays: 30),
+            item("undated", .cache, idleDays: nil),
+        ]
+        #expect(AutoClean.picks(report(items), now: now).map(\.id) == ["merged", "output", "derived-old", "pip-old"])
+    }
+
+    @Test func itSaysWhatWent() {
+        let items = [item("a", .worktree), item("b", .worktree), item("c", .buildOutput), item("d", .xcode), item("e", .cache),
+                     item("f", .cache)]
+        #expect(AutoClean.describe(items) == "2 finished worktrees, 1 build folder, 1 Xcode leftover, 2 caches")
+        #expect(AutoClean.describe([]) == "")
+    }
+}
