@@ -114,6 +114,8 @@ func gate() async {
     guard settings.gateEnabled, ProcessInfo.processInfo.environment["HEADROOM_GATE"] != "off" else { exit(0) }
 
     let cwd = json["cwd"] as? String ?? ""
+    // A project the person told Headroom to leave alone never waits.
+    guard !settings.leavesAlone(BuildGate.project(cwd: cwd)) else { exit(0) }
     var ticket = BuildGate.Ticket(pid: getpid(), cwd: cwd, command: String(command.prefix(200)),
                                   build: BuildGate.heavyPart(of: command).map { String($0.prefix(60)) }, title: BuildGate.title(cwd: cwd))
     let monitor = Monitor(thresholds: settings.thresholds)
@@ -147,7 +149,7 @@ func gate() async {
         case .admit:
             // Only when the gate itself made it wait; a slow sample is not worth telling the agent about.
             if waited > 5, !reason.isEmpty {
-                recordHold(ticket, started: started, waited: waited)
+                recordHold(ticket, started: started, waited: waited, note: passed ? "let through by you" : reason)
                 let end = passed ? "The user then let it through." : "It ran once a slot was free."
                 hookOutput(["additionalContext": "Headroom held this build for \(Format.duration(waited)) because \(reason). \(end)"])
             }
@@ -155,7 +157,7 @@ func gate() async {
         case let .wait(why):
             reason = why
             if waited >= Double(settings.maxWaitSeconds) {
-                recordHold(ticket, started: started, waited: waited)
+                recordHold(ticket, started: started, waited: waited, note: "\(why), then told to try again")
                 hookOutput([
                     "permissionDecision": "deny",
                     "permissionDecisionReason": "Headroom's build gate held this build for \(Format.duration(waited)): \(why). "
@@ -170,8 +172,10 @@ func gate() async {
 }
 
 /// Writes the wait into the day's record, for the menu's tally. Best effort: the gate never fails over it.
-func recordHold(_ ticket: BuildGate.Ticket, started: Date, waited: TimeInterval) {
-    History()?.record(HistoryEvent(at: started, kind: .hold, subject: ticket.name, seconds: waited))
+func recordHold(_ ticket: BuildGate.Ticket, started: Date, waited: TimeInterval, note: String) {
+    // Which builds held the slots is in the note's brackets; the row has room for the count only.
+    let short = note.replacingOccurrences(of: #" \([^)]*\)"#, with: "", options: .regularExpression)
+    History()?.record(HistoryEvent(at: started, kind: .hold, subject: ticket.name, seconds: waited, note: short))
 }
 
 func hookOutput(_ fields: [String: String]) {

@@ -27,6 +27,12 @@ public final class AppModel {
     @ObservationIgnored public var onlyWatches = false
     @ObservationIgnored var relief = Relief()
     @ObservationIgnored var lastReliefNotice: Date?
+    /// Workloads whose servers are being ended, so they are not ended twice while they shut down.
+    @ObservationIgnored var endingServers: Set<String> = []
+    /// Simulators on their way down, so none is asked twice and its row can say so.
+    public internal(set) var shuttingDown: Set<String> = []
+    /// How a simulator is shut down; a test puts its own in.
+    @ObservationIgnored var shutSimulator: @Sendable (String) -> Bool = Simulators.shutDown
     /// Something that went wrong with an action; stays until the next one.
     public var notice: String?
     /// Two or three words confirming what just happened; leaves by itself.
@@ -52,8 +58,12 @@ public final class AppModel {
     public private(set) var gateState = BuildGate.State()
     public private(set) var hookInstalled = false
 
-    public enum Page: Sendable { case overview, disk, ask }
+    public enum Page: Sendable { case overview, processes, activity, system, rules, disk, ask }
     public var page = Page.overview
+    /// The list of everything running: which rows, in what order, and the one that is open.
+    public var runningFilter = RunningFilter.all
+    public var runningSort = RunningSort.memory
+    public var openItem: String?
     // Disk janitor state; the logic is in AppModel+Disk.swift.
     public internal(set) var diskReport = DiskReport.load()
     public internal(set) var scanProgress: ScanProgress?
@@ -88,6 +98,8 @@ public final class AppModel {
     public internal(set) var moments: [SlowMoment] = []
     /// What Headroom did today: builds held, pauses, disk freed.
     public internal(set) var tally = DayTally()
+    /// Everything Headroom did today and yesterday, oldest first.
+    public internal(set) var activity: [HistoryEvent] = []
     @ObservationIgnored var recent: [Snapshot] = []
     @ObservationIgnored var notificationAction: SuggestedAction?
     @ObservationIgnored var notifiedSlowdown: Date?
@@ -96,7 +108,8 @@ public final class AppModel {
     private let monitor: Monitor
     private var loop: Task<Void, Never>?
     private let historyLength = 200
-    private var systemHistory: [SystemStats] = []
+    /// The last ten minutes of samples, oldest first.
+    public private(set) var systemHistory: [SystemStats] = []
     private var lastAutoExplain: Date?
     private var lastAutoFindings: Set<String> = []
     /// What Claude's diagnosis acts on; it is dropped once one of these is gone.
@@ -172,6 +185,8 @@ public final class AppModel {
         paused = paused.filter { _, pids in pids.contains(where: ProcessControl.isAlive) }
         pausedSince = pausedSince.filter { paused[$0.key] != nil }
         considerRelief(next)
+        considerServers(next)
+        considerSimulators(next)
         if let diagnosis {
             // Quitting or ending something Claude pointed at changes the picture, so its headline no longer holds.
             if diagnosisTargets.allSatisfy({ next.cause($0) != nil }) {
@@ -245,6 +260,25 @@ public final class AppModel {
             BuildGate.Ticket(pid: 2, since: Date().addingTimeInterval(-40), cwd: "/w/fix/tabs", command: "npm run build",
                              build: "npm run build", title: "website · fix/tabs", reason: "1 other build is queued first"),
         ])
+    }
+
+    /// Whether Headroom keeps its hands off a project, and the switch for it.
+    public func leavesAlone(_ project: String) -> Bool { settings.leavesAlone(project) }
+
+    public func leaveAlone(_ project: String, _ alone: Bool = true) {
+        settings.leaveAlone(project, alone)
+        if alone {
+            // What it is holding of that project right now goes free with the rule.
+            for hold in relief.holds where HeadroomSettings.project(in: hold.title) == project { letGo(hold.id) }
+            show(toast: "Leaving \(project) alone")
+        }
+    }
+
+    /// The projects with something running, for picking one to leave alone.
+    public var projects: [String] {
+        var seen: [String] = []
+        for workload in snapshot?.workloads ?? [] where !seen.contains(workload.project) { seen.append(workload.project) }
+        return seen.sorted()
     }
 
     /// Lets a waiting build start now, whatever else is running. Its hook notices within a few seconds.
