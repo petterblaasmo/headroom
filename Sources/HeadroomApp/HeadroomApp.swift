@@ -18,6 +18,8 @@ enum Entry {
                          open: arguments.contains("--open"), byCPU: arguments.contains("--by-cpu"))
             return
         }
+        // Before the model reads its first preference.
+        if Bundle.main.bundleIdentifier != nil { OldDefaults.bring() }
         HeadroomApp.main()
     }
 }
