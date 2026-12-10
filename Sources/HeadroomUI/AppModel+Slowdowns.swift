@@ -31,9 +31,11 @@ extension AppModel {
         Task.detached(priority: .utility) { [self] in
             work?(history)
             let day = history.day(since: since)
+            let activity = history.events(since: since.addingTimeInterval(-86_400))
             await MainActor.run {
                 self.moments = day.moments
                 self.tally = day.tally
+                self.activity = activity
             }
         }
     }

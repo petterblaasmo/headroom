@@ -6,8 +6,12 @@ import Foundation
 public struct Workload: Codable, Sendable, Identifiable, Equatable {
     /// CPU, in percent of one core, above which something here counts as in use.
     public static let busyCPU = 5.0
-    /// How long servers must have sat unused before they are called leftovers.
+    /// How long servers must have sat unused before they are called leftovers, when all there is to go on
+    /// is that they used no CPU.
     public static let leftoverAfter: TimeInterval = 3_600
+    /// The same for servers whose ports can be seen: with nothing connected to them, nobody has a page of
+    /// theirs open, and that takes less time to be sure of.
+    public static let unopenedAfter: TimeInterval = 600
 
     public var id: String
     /// "my-app · feat/search", or the folder's name outside a repository.
@@ -21,12 +25,18 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
     public var browserIDs: [String]
     public var serverIDs: [String]
     public var otherIDs: [String]
-    /// Seconds since anything here last used the CPU, for as long as this monitor has been watching.
+    /// The ports its servers listen on.
+    public var ports: [Int]
+    /// The connections open to those ports: browser tabs showing a page of theirs, and anything else talking to them.
+    public var clients: Int
+    /// How long its oldest server has been running.
+    public var serverAge: TimeInterval
+    /// Seconds since anything here last used the CPU or had a client, for as long as this monitor has been watching.
     public var quietFor: TimeInterval
 
     public init(id: String, title: String, project: String? = nil, footprint: UInt64, cpuPercent: Double,
                 agentIDs: [String] = [], buildIDs: [String] = [], browserIDs: [String] = [], serverIDs: [String] = [],
-                otherIDs: [String] = [], quietFor: TimeInterval = 0) {
+                otherIDs: [String] = [], ports: [Int] = [], clients: Int = 0, serverAge: TimeInterval = 0, quietFor: TimeInterval = 0) {
         self.id = id
         self.title = title
         self.project = project ?? title
@@ -37,15 +47,31 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
         self.browserIDs = browserIDs
         self.serverIDs = serverIDs
         self.otherIDs = otherIDs
+        self.ports = ports
+        self.clients = clients
+        self.serverAge = serverAge
         self.quietFor = quietFor
     }
 
     public var causeIDs: [String] { agentIDs + buildIDs + browserIDs + serverIDs + otherIDs }
-    /// Servers and browsers nothing has touched for an hour, with no build going on beside them.
+    /// Servers and browsers nothing is using, with no build going on beside them: nothing connected and no
+    /// CPU used for ten minutes, or for an hour where the ports are not known.
     public var leftoverIDs: [String] {
-        guard !serverIDs.isEmpty, buildIDs.isEmpty, quietFor >= Self.leftoverAfter else { return [] }
+        let enough = ports.isEmpty ? Self.leftoverAfter : Self.unopenedAfter
+        guard !serverIDs.isEmpty, buildIDs.isEmpty, quietFor >= enough else { return [] }
         return serverIDs + browserIDs
     }
+    /// What its servers are doing, for a list of servers: "Idle for 2 h · port 3000 · up 2 d 9 h". What
+    /// matters comes first, since a narrow row cuts the end off.
+    public var serverLine: String {
+        let port = ports.isEmpty ? nil : (ports.count == 1 ? "port " : "ports ") + ports.map(String.init).joined(separator: ", ")
+        let up = serverAge >= 60 ? "up \(Format.duration(serverAge))" : nil
+        let use = clients > 0 ? "\(clients) connected" : quietFor >= 300 ? "idle for \(Format.minutes(quietFor))"
+            : ports.isEmpty ? nil : "nothing connected"
+        let line = [use, port, up].compactMap { $0 }.joined(separator: " · ")
+        return line.prefix(1).uppercased() + line.dropFirst()
+    }
+
     /// Nothing but leftovers: no agent is around to miss them.
     public var isLeftover: Bool { agentIDs.isEmpty && !leftoverIDs.isEmpty }
 
@@ -58,10 +84,13 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
         [count(buildIDs, "build"), count(browserIDs, "test browser")].compactMap { $0 }.joined(separator: ", ")
     }
 
-    /// One line on what is going on: "Build, 4 test browsers", "Idle for 2 h · dev server", "Paused 40 s ago · build".
+    /// One line on what is going on: "Build, 4 test browsers", "Idle for 2 h · port 3000", "Paused 40 s ago · build".
     /// While it works, what it runs says so already; the state is only named when it is not the usual one.
     public func summary(pausedFor: TimeInterval? = nil) -> String {
-        let things = [toolsLine, count(serverIDs, "dev server") ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
+        // An idle server is one to end, and its port is how a person knows which one it is.
+        let idle = pausedFor == nil && quietFor >= 300
+        let servers = idle && ports.count == 1 ? "port \(ports[0])" : count(serverIDs, "dev server") ?? ""
+        let things = [toolsLine, servers].filter { !$0.isEmpty }.joined(separator: ", ")
         var state: String?
         if let pausedFor {
             state = pausedFor < 10 ? "Paused just now" : "Paused \(Format.duration(pausedFor)) ago"
@@ -103,7 +132,8 @@ public enum Workloads {
                             footprint: group.reduce(0) { $0 + $1.footprint },
                             cpuPercent: group.reduce(0) { $0 + $1.cpuPercent },
                             agentIDs: ids(.agent), buildIDs: ids(.build), browserIDs: ids(.browser), serverIDs: ids(.server),
-                            otherIDs: ids(.languageServer))
+                            otherIDs: ids(.languageServer), ports: Set(group.flatMap(\.ports)).sorted(),
+                            clients: group.reduce(0) { $0 + $1.clients }, serverAge: group.map(\.age).max() ?? 0)
         }
         .sorted { ($0.footprint, $0.id) > ($1.footprint, $1.id) }
     }
@@ -137,13 +167,15 @@ public enum Workloads {
         return parts.joined(separator: ", ")
     }
 
-    /// Fills in how long each workload has been quiet, from when each was last seen busy. One that is new
-    /// starts at zero, and `lastBusy` forgets the ones that are gone.
+    /// Fills in how long each workload has been quiet, from when each was last seen busy: using the CPU, or
+    /// with someone connected to its server. One that is new starts at zero, and `lastBusy` forgets the ones
+    /// that are gone.
     public static func timed(_ workloads: [Workload], lastBusy: inout [String: Date], now: Date) -> [Workload] {
         var seen: [String: Date] = [:]
         let result = workloads.map { workload in
             var workload = workload
-            let since = workload.cpuPercent >= Workload.busyCPU ? now : lastBusy[workload.id] ?? now
+            let busy = workload.cpuPercent >= Workload.busyCPU || workload.clients > 0
+            let since = busy ? now : lastBusy[workload.id] ?? now
             seen[workload.id] = since
             workload.quietFor = now.timeIntervalSince(since)
             return workload
@@ -183,6 +215,16 @@ extension Snapshot {
     /// The memory a workload's builds and test browsers hold.
     public func toolBytes(_ workload: Workload) -> UInt64 {
         (workload.buildIDs + workload.browserIDs).reduce(0) { $0 + (cause($1)?.footprint ?? 0) }
+    }
+
+    /// The processes of a workload's servers.
+    public func servers(_ workload: Workload) -> [Int32] {
+        workload.serverIDs.flatMap { cause($0)?.pids ?? [] }.sorted()
+    }
+
+    /// The memory a workload's servers hold.
+    public func serverBytes(_ workload: Workload) -> UInt64 {
+        workload.serverIDs.reduce(0) { $0 + (cause($1)?.footprint ?? 0) }
     }
 
     /// The processes behind a workload's leftovers.

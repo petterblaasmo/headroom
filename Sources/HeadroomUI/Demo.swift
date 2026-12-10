@@ -23,7 +23,8 @@ public enum Demo {
             Cause(id: "build:\(pid)", kind: .build, title: "Swift build",
                   detail: "my-app · \(branch)" + (agent ? " · claude agent" : ""), anchorPID: pid,
                   pids: Array(pid...(pid + 14)), repo: repo(branch), agentName: agent ? "claude" : nil, appPath: nil,
-                  footprint: memory, cpuPercent: 420, diskWritePerSec: 0)
+                  footprint: memory, cpuPercent: 420, diskWritePerSec: 0,
+                  parts: (0..<3).map { ProcessPart(pid: pid + 1 + Int32($0), name: "swift-frontend", footprint: memory / UInt64(4 + $0), cpuPercent: 98) })
         }
         func agent(_ pid: Int32, _ branch: String) -> Cause {
             Cause(id: "agent:\(pid)", kind: .agent, title: "Claude agent", detail: "my-app · \(branch)", anchorPID: pid,
@@ -39,7 +40,8 @@ public enum Demo {
         let website = Cause(id: "server:/Users/you/Sites/website", kind: .server, title: "Dev server", detail: "website · main",
                             anchorPID: 700, pids: [700, 701, 702],
                             repo: RepoInfo(root: "/Users/you/Sites/website", project: "website", branch: "main", isWorktree: false),
-                            agentName: nil, appPath: nil, footprint: 2 * gb + gb / 10, cpuPercent: 0.2, diskWritePerSec: 0)
+                            agentName: nil, appPath: nil, footprint: 2 * gb + gb / 10, cpuPercent: 0.2, diskWritePerSec: 0,
+                            ports: [3000], age: 26 * 3_600)
         let mail = Cause(id: "app:/System/Applications/Mail.app", kind: .app, title: "Mail", detail: "5 processes",
                          anchorPID: 900, pids: [900, 901], repo: nil, agentName: nil, appPath: "/System/Applications/Mail.app",
                          footprint: gb + gb / 2, cpuPercent: 160, diskWritePerSec: 0)
@@ -54,6 +56,10 @@ public enum Demo {
             browser(260, "feat/offline-sync"), browser(264, "feat/offline-sync"),
             browser(268, "feat/offline-sync"), browser(272, "feat/offline-sync"),
             website,
+            // Booted for a test run two days ago and never shut down.
+            Cause(id: "sim:DEMO", kind: .simulator, title: "iPhone 17 simulator", detail: "Notes open", anchorPID: 800,
+                  pids: Array(800...980), repo: nil, agentName: nil, appPath: nil, footprint: 3 * gb + gb / 10, cpuPercent: 2,
+                  diskWritePerSec: 0, age: 43 * 3_600, quietFor: 3 * 3_600),
             mail,
             Cause(id: "proc:WindowServer", kind: .system, title: "WindowServer", detail: "macOS", anchorPID: 168, pids: [168],
                   repo: nil, agentName: nil, appPath: nil, footprint: gb + gb / 3, cpuPercent: 23, diskWritePerSec: 0),
@@ -109,7 +115,8 @@ public enum Demo {
         let servers = snapshot.causes.filter { $0.kind == .agent }.enumerated().map { index, agent in
             Cause(id: "server:\(agent.repo?.root ?? agent.id)", kind: .server, title: "Dev server", detail: agent.detail,
                   anchorPID: Int32(800 + index * 10), pids: [Int32(800 + index * 10)], repo: agent.repo, agentName: "claude",
-                  appPath: nil, footprint: gb * 2 / 5, cpuPercent: 1, diskWritePerSec: 0, agentPID: agent.anchorPID)
+                  appPath: nil, footprint: gb * 2 / 5, cpuPercent: 1, diskWritePerSec: 0, agentPID: agent.anchorPID,
+                  ports: [3001 + index], clients: index == 1 ? 0 : 1 + index, age: Double(40 + index * 95) * 60)
         }
         snapshot.causes = [app("Xcode", 500, 4 * gb + gb * 3 / 5), app("Safari", 600, 2 * gb + gb * 3 / 5)]
             + snapshot.causes.filter { $0.kind != .build && $0.kind != .browser } + servers
@@ -238,6 +245,7 @@ extension AppModel {
         recordsHistory = false
         moments = Demo.moments()
         tally = Demo.tally
+        activity = Demo.activity()
         if calm {
             apply(Demo.calmSnapshot())
         } else {
@@ -265,5 +273,23 @@ extension AppModel {
                 + "up to 400 MB/s and spent 60% of the CPU moving pages. It eased at 14:21 when feat/search finished. "
                 + "With the build gate at 2 slots, two of them would have waited instead.",
             followUps: ["Has this happened before this week?", "Which branch builds the most?"]))]
+    }
+}
+
+extension Demo {
+    /// A day and a half of what Headroom did.
+    static func activity() -> [HistoryEvent] {
+        let now = Date()
+        func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
+        return [
+            HistoryEvent(at: ago(26 * 60), kind: .freed, subject: "12 finished worktrees, 9 build folders", bytes: 21 * gb),
+            HistoryEvent(at: ago(25 * 60), kind: .hold, subject: "website · fix/tabs", seconds: 95, note: "2 of 2 build slots are in use"),
+            HistoryEvent(at: ago(310), kind: .hold, subject: "my-app · feat/export", seconds: 200, note: "2 of 2 build slots are in use"),
+            HistoryEvent(at: ago(302), kind: .pause, subject: "my-app · feat/search", seconds: 180, bytes: 8 * gb, note: "memory was short"),
+            HistoryEvent(at: ago(95), kind: .hold, subject: "my-app · fix/login-redirect", seconds: 480,
+                         note: "2 of 2 build slots are in use, then told to try again"),
+            HistoryEvent(at: ago(40), kind: .hold, subject: "website · main", seconds: 64, note: "let through by you"),
+            HistoryEvent(at: ago(12), kind: .pause, subject: "my-app · feat/offline-sync", seconds: 75, bytes: 5 * gb, note: "memory was short"),
+        ]
     }
 }

@@ -30,8 +30,10 @@ public actor Monitor {
     private var lastProcesses: [pid_t: ProcessCounters] = [:]
     private var lastProcessTime: TimeInterval = 0
     private var details: [pid_t: Details] = [:]
-    /// When each workload was last seen using the CPU, to tell work from leftovers.
+    /// When each workload was last seen in use, to tell work from leftovers.
     private var lastBusy: [String: Date] = [:]
+    /// When an installed app was last seen running in each simulator.
+    private var simulatorsUsed: [String: Date] = [:]
     private let repos: RepoResolver
 
     /// `repoLookupWait` bounds how long a sample waits to learn which repo a process works in, which can
@@ -49,7 +51,23 @@ public actor Monitor {
     public func sample(topCount: Int = 40) -> Snapshot {
         let system = sampleSystem()
         let processes = sampleProcesses()
-        let causes = Attribution.causes(processes: processes, repo: { [repos] in repos.resolve($0) })
+        var causes = Attribution.causes(processes: processes, repo: { [repos] in repos.resolve($0) })
+        let ages = Dictionary(processes.map { ($0.pid, $0.age) }, uniquingKeysWith: { first, _ in first })
+        for index in causes.indices where causes[index].kind == .server {
+            causes[index].age = causes[index].pids.compactMap { ages[$0] }.max() ?? 0
+            let sockets = causes[index].pids.map(Sys.tcpSockets)
+            let ports = sockets.reduce(into: Set<Int>()) { $0.formUnion($1.listening) }
+            causes[index].ports = ports.sorted()
+            causes[index].clients = sockets.reduce(0) { $0 + $1.connected.filter(ports.contains).count }
+        }
+        var used: [String: Date] = [:]
+        for index in causes.indices where causes[index].kind == .simulator {
+            let id = causes[index].id
+            let since = causes[index].clients > 0 ? system.timestamp : simulatorsUsed[id] ?? system.timestamp
+            used[id] = since
+            causes[index].quietFor = system.timestamp.timeIntervalSince(since)
+        }
+        simulatorsUsed = used
         let findings = Detectors.findings(system: system, causes: causes, processes: processes, thresholds: thresholds)
         let top = processes.sorted { $0.footprint > $1.footprint }.prefix(topCount)
         let hosts = Attribution.agentHostIDs(causes: causes, processes: processes)
