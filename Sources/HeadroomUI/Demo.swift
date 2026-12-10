@@ -23,7 +23,8 @@ public enum Demo {
             Cause(id: "build:\(pid)", kind: .build, title: "Swift build",
                   detail: "my-app · \(branch)" + (agent ? " · claude agent" : ""), anchorPID: pid,
                   pids: Array(pid...(pid + 14)), repo: repo(branch), agentName: agent ? "claude" : nil, appPath: nil,
-                  footprint: memory, cpuPercent: 420, diskWritePerSec: 0)
+                  footprint: memory, cpuPercent: 420, diskWritePerSec: 0,
+                  parts: (0..<3).map { ProcessPart(pid: pid + 1 + Int32($0), name: "swift-frontend", footprint: memory / UInt64(4 + $0), cpuPercent: 98) })
         }
         func agent(_ pid: Int32, _ branch: String) -> Cause {
             Cause(id: "agent:\(pid)", kind: .agent, title: "Claude agent", detail: "my-app · \(branch)", anchorPID: pid,
@@ -55,6 +56,10 @@ public enum Demo {
             browser(260, "feat/offline-sync"), browser(264, "feat/offline-sync"),
             browser(268, "feat/offline-sync"), browser(272, "feat/offline-sync"),
             website,
+            // Booted for a test run two days ago and never shut down.
+            Cause(id: "sim:DEMO", kind: .simulator, title: "iPhone 17 simulator", detail: "Notes open", anchorPID: 800,
+                  pids: Array(800...980), repo: nil, agentName: nil, appPath: nil, footprint: 3 * gb + gb / 10, cpuPercent: 2,
+                  diskWritePerSec: 0, age: 43 * 3_600, quietFor: 3 * 3_600),
             mail,
             Cause(id: "proc:WindowServer", kind: .system, title: "WindowServer", detail: "macOS", anchorPID: 168, pids: [168],
                   repo: nil, agentName: nil, appPath: nil, footprint: gb + gb / 3, cpuPercent: 23, diskWritePerSec: 0),

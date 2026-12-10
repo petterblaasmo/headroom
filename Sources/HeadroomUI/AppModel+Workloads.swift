@@ -104,3 +104,77 @@ extension AppModel {
         reloadToday { $0.record(event) }
     }
 }
+
+/// Simulators: booted for a test and then left, each holds a few gigabytes until someone shuts it down.
+extension AppModel {
+    /// Shuts one simulator down because the person asked.
+    public func shutDown(_ simulator: Cause) {
+        guard let snapshot else { return }
+        notice = nil
+        shut(simulator, at: snapshot.system.timestamp, note: "shut down by you")
+        show(toast: "Shutting down \(simulator.title)")
+    }
+
+    /// Switched on, shuts down the simulators nothing has been done in for the time the rule gives. Never one
+    /// that is left alone.
+    func considerSimulators(_ next: Snapshot, enabled: Bool? = nil, after: TimeInterval? = nil) {
+        shuttingDown = shuttingDown.filter { next.cause($0) != nil }
+        guard actsOnProcesses, enabled ?? settings.shutsSimulators else { return }
+        for simulator in next.unusedSimulators(after: after ?? settings.shutSimulatorsAfter)
+            where !settings.leavesAlone(simulator.title) {
+            shut(simulator, at: next.system.timestamp, note: "unused for \(Format.minutes(simulator.quietFor))")
+        }
+    }
+
+    private func shut(_ simulator: Cause, at date: Date, note: String) {
+        guard let id = simulator.simulatorID, !shuttingDown.contains(simulator.id) else { return }
+        shuttingDown.insert(simulator.id)
+        if recordsHistory {
+            let event = HistoryEvent(at: date, kind: .shutDown, subject: simulator.title, seconds: simulator.quietFor,
+                                     bytes: simulator.footprint, note: note)
+            reloadToday { $0.record(event) }
+        }
+        let run = shutSimulator
+        Task {
+            let done = await Task.detached { run(id) }.value
+            if !done {
+                shuttingDown.remove(simulator.id)
+                notice = "Couldn’t shut down \(simulator.title)."
+            }
+            await refresh()
+        }
+    }
+}
+
+/// Doing what the first page suggests.
+extension AppModel {
+    public func perform(_ suggestion: Suggestion) {
+        guard let snapshot else { return }
+        switch suggestion.kind {
+        case .simulator:
+            if let simulator = snapshot.cause(suggestion.id) { shutDown(simulator) }
+        case .servers:
+            endLeftovers(of: suggestion.subjects.compactMap(snapshot.workload))
+        case .app:
+            if let app = snapshot.cause(suggestion.id) { restart(app) }
+        }
+    }
+
+    /// Asks an app to quit and opens it again once it has. It may stop to ask about unsaved work, and it is
+    /// only opened again after it has really gone; if the person cancels, nothing more happens.
+    public func restart(_ app: Cause) {
+        guard let path = app.appPath, let running = NSRunningApplication(processIdentifier: app.anchorPID) else { return }
+        notice = nil
+        guard running.terminate() else {
+            notice = "\(app.title) didn’t quit."
+            return
+        }
+        show(toast: "Restarting \(app.title)")
+        Task {
+            for _ in 0..<240 where !running.isTerminated { try? await Task.sleep(for: .milliseconds(500)) }
+            guard running.isTerminated else { return }
+            _ = try? await NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: NSWorkspace.OpenConfiguration())
+            await refresh()
+        }
+    }
+}

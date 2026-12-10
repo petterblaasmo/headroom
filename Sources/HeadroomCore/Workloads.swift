@@ -61,13 +61,15 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
         guard !serverIDs.isEmpty, buildIDs.isEmpty, quietFor >= enough else { return [] }
         return serverIDs + browserIDs
     }
-    /// What its servers are doing, for a list of servers: "port 3000 · up 2 d 9 h · idle for 2 h".
+    /// What its servers are doing, for a list of servers: "Idle for 2 h · port 3000 · up 2 d 9 h". What
+    /// matters comes first, since a narrow row cuts the end off.
     public var serverLine: String {
         let port = ports.isEmpty ? nil : (ports.count == 1 ? "port " : "ports ") + ports.map(String.init).joined(separator: ", ")
         let up = serverAge >= 60 ? "up \(Format.duration(serverAge))" : nil
         let use = clients > 0 ? "\(clients) connected" : quietFor >= 300 ? "idle for \(Format.minutes(quietFor))"
             : ports.isEmpty ? nil : "nothing connected"
-        return [port, up, use].compactMap { $0 }.joined(separator: " · ")
+        let line = [use, port, up].compactMap { $0 }.joined(separator: " · ")
+        return line.prefix(1).uppercased() + line.dropFirst()
     }
 
     /// Nothing but leftovers: no agent is around to miss them.
