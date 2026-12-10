@@ -37,7 +37,8 @@ public enum DiagnosisPrompt {
     git worktree, so parallel compiler builds, language-server index builds and dev servers are common causes.
 
     You get one JSON snapshot: system counters, a recent trend, rule-based findings, and the top causes. A cause groups \
-    processes the way a person would name them (an agent's Swift build in a worktree, an app with its helper processes).
+    processes the way a person would name them (an agent's Swift build in a worktree, an app with its helper processes). \
+    Kind "browser" is a headless browser that tests drive, and "server" is a dev server or script left running in a checkout.
 
     How to answer:
     - Name the real root cause, not the symptom. Heavy swapping plus high kernel CPU means memory is overcommitted; \
@@ -48,8 +49,10 @@ public enum DiagnosisPrompt {
     - Never suggest quitting or ending a cause listed in agentHostIDs, a system process, or Headroom itself.
     - Prevention: concrete changes to how the user works, such as "let Headroom's build gate allow 2 builds at a time", \
     "use swift build -j 6 in agent worktrees", or "remove .build folders in finished worktrees". Skip it if nothing applies.
+    - reclaimableDisk, when present, is what Headroom's own disk scan found can be removed. When disk space is a \
+    problem, say how much can go and where, and point to "Free up space" in Headroom's menu. Don't invent paths.
     - If nothing is wrong, say so in the headline and return no actions.
-    - Plain, calm English. No markdown.
+    - Plain, exact, a little dry. British spelling, no exclamation marks, no markdown. Be brief: it is read in a small menu, so leave out anything the numbers already show.
     """
 
     struct Payload: Encodable {
@@ -75,9 +78,16 @@ public enum DiagnosisPrompt {
         var findings: [FindingInfo]
         var causes: [CauseInfo]
         var agentHostIDs: [String]
+        var reclaimableDisk: Disk?
     }
 
-    public static func userMessage(snapshot: Snapshot, trend: TrendSummary?, paused: Set<String>) -> String {
+    struct Disk: Encodable {
+        var safeGB, checkGB, scannedHoursAgo: Double
+        var largestSafe: [String]
+    }
+
+    public static func userMessage(snapshot: Snapshot, trend: TrendSummary?, paused: Set<String>,
+                                   disk: DiskReport? = nil) -> String {
         let gb = 1_073_741_824.0
         let mb = 1_048_576.0
         let s = snapshot.system
@@ -102,10 +112,17 @@ public enum DiagnosisPrompt {
                       processes: $0.processCount, project: $0.repo?.project, branch: $0.repo?.branch,
                       agent: $0.agentName, paused: paused.contains($0.id))
             },
-            agentHostIDs: snapshot.agentHostIDs
+            agentHostIDs: snapshot.agentHostIDs,
+            reclaimableDisk: disk.map { report in
+                Disk(safeGB: round(Double(report.bytes(.safe)) / gb), checkGB: round(Double(report.bytes(.check)) / gb),
+                     scannedHoursAgo: round(s.timestamp.timeIntervalSince(report.scannedAt) / 3_600),
+                     largestSafe: report.items(.safe).sorted { $0.bytes > $1.bytes }.prefix(5).map {
+                         "\($0.title): \($0.kind.rawValue), \(Format.bytes($0.bytes))"
+                     })
+            }
         )
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let json = (try? encoder.encode(payload)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         return "Snapshot taken \(ISO8601DateFormatter().string(from: s.timestamp)):\n\(json)"
     }

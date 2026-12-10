@@ -1,0 +1,194 @@
+import Darwin
+import Foundation
+
+/// Admits heavy builds a few at a time so parallel coding agents can't swamp memory.
+/// Agents reach it through a Claude Code PreToolUse hook (`headroom gate`).
+public enum BuildGate {
+    /// Commands that start a full-core compile. Matched per shell segment, so `cd x && swift build` counts.
+    static let heavyPatterns: [NSRegularExpression] = [
+        #"^swift\s+(build|test|run)\b"#,
+        #"^(\S*/)?swift-build\b"#,
+        #"^xcodebuild\b(?!.*\s-(list|showBuildSettings|version)\b)"#,
+        #"^cargo\s+(build|test|run|check|clippy)\b"#,
+        #"^(npm|pnpm|yarn|bun)\s+(run\s+)?build\b"#,
+        #"^(npx\s+|bunx\s+)?(next|vite|astro|nuxt)\s+build\b"#,
+        #"^(bash\s+|sh\s+|zsh\s+)?(\./)?[\w./-]*build\.sh\b"#,
+    ].map { try! NSRegularExpression(pattern: $0) }
+
+    public static func isHeavyBuild(_ command: String) -> Bool { heavyPart(of: command) != nil }
+
+    /// The part of a command that is the build: `swift test` out of `cd app && swift test 2>&1 | tail`.
+    public static func heavyPart(of command: String) -> String? {
+        segments(of: command).first { segment in
+            let range = NSRange(segment.startIndex..., in: segment)
+            return heavyPatterns.contains { $0.firstMatch(in: segment, range: range) != nil }
+        }
+        // Where its output goes is not part of what it is.
+        .map { $0.replacingOccurrences(of: #"\s+\d*[<>].*$"#, with: "", options: .regularExpression) }
+    }
+
+    /// The project a build runs in: the repository's name, or the folder's outside one.
+    public static func project(cwd: String) -> String {
+        RepoResolver.lookup(cwd)?.project ?? (cwd as NSString).lastPathComponent
+    }
+
+    /// What to call the checkout a build runs in: "my-app · feat/search", or the folder's name outside a repository.
+    public static func title(cwd: String) -> String {
+        guard let repo = RepoResolver.lookup(cwd) else { return (cwd as NSString).lastPathComponent }
+        return repo.shortName == repo.project ? repo.project : "\(repo.project) · \(repo.shortName)"
+    }
+
+    /// Splits a shell command into the commands it runs, without quoted text or heredoc bodies,
+    /// so `git commit -m "fix swift build"` is not mistaken for a build.
+    static func segments(of command: String) -> [String] {
+        var text = command
+        // Heredoc bodies: <<EOF ... EOF (also <<-'EOF' and <<"EOF").
+        let heredoc = try! NSRegularExpression(pattern: #"<<-?\s*['"]?(\w+)['"]?[^\n]*\n[\s\S]*?\n\s*\1\s*(\n|$)"#)
+        text = heredoc.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "\n")
+        let quoted = try! NSRegularExpression(pattern: #"'[^']*'|"(\\.|[^"\\])*""#)
+        text = quoted.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "''")
+        let assignment = try! NSRegularExpression(pattern: #"^(\w+=\S*\s+)+"#)
+        return text
+            .components(separatedBy: CharacterSet(charactersIn: ";|&\n()"))
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .map { segment in
+                var segment = assignment.stringByReplacingMatches(in: segment, range: NSRange(segment.startIndex..., in: segment), withTemplate: "")
+                for prefix in ["time ", "nice ", "caffeinate ", "env ", "exec ", "command "] where segment.hasPrefix(prefix) {
+                    segment = String(segment.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+                }
+                return segment
+            }
+            .filter { !$0.isEmpty }
+    }
+
+    public struct Ticket: Codable, Sendable, Equatable {
+        public var id: String
+        public var pid: Int32
+        public var since: Date
+        public var cwd: String
+        public var command: String
+        /// The build itself, without what the agent wrapped around it: "swift test".
+        public var build: String?
+        /// The checkout by name: "my-app · feat/search".
+        public var title: String?
+        /// Why it is waiting, as the gate last put it.
+        public var reason: String?
+
+        public init(id: String = UUID().uuidString, pid: Int32, since: Date = Date(), cwd: String, command: String,
+                    build: String? = nil, title: String? = nil, reason: String? = nil) {
+            self.id = id
+            self.pid = pid
+            self.since = since
+            self.cwd = cwd
+            self.command = command
+            self.build = build
+            self.title = title
+            self.reason = reason
+        }
+
+        public var name: String { title ?? (cwd as NSString).lastPathComponent }
+    }
+
+    public struct State: Codable, Sendable, Equatable {
+        /// Admitted builds whose processes may not have shown up yet.
+        public var reservations: [Ticket] = []
+        /// Agents waiting for a slot, oldest first.
+        public var waiting: [Ticket] = []
+        /// Waiting builds a person said to run now, whatever else is running. Optional so a state file
+        /// written by an older version still decodes.
+        public var passes: [String]?
+
+        public init(reservations: [Ticket] = [], waiting: [Ticket] = [], passes: [String]? = nil) {
+            self.reservations = reservations
+            self.waiting = waiting
+            self.passes = passes
+        }
+    }
+
+    public enum Verdict: Equatable, Sendable {
+        case admit
+        case wait(String)
+    }
+
+    /// How long an admitted build keeps its slot before its compiler processes are visible on their own.
+    public static let reservationLifetime: TimeInterval = 45
+
+    /// Pure decision: may `ticket` start now? Running builds come from the process table, so a
+    /// build that ends frees its slot without any bookkeeping.
+    public static func decide(ticket: Ticket, state: State, runningBuilds: [Cause], pressure: MemoryPressure,
+                              settings: HeadroomSettings, now: Date = Date()) -> Verdict {
+        // A person's word goes before the count and before memory: it is their Mac.
+        if state.passes?.contains(ticket.id) == true { return .admit }
+        let reserved = state.reservations.filter { now.timeIntervalSince($0.since) < reservationLifetime }.count
+        let used = runningBuilds.count + reserved
+        let free = settings.maxConcurrentBuilds - used
+        if pressure == .critical {
+            return .wait("memory pressure is critical")
+        }
+        guard free > 0 else {
+            let names = runningBuilds.prefix(3).map { build in
+                [build.title, build.repo?.shortName].compactMap { $0 }.joined(separator: " ")
+            }
+            let list = names.isEmpty ? "" : " (\(names.joined(separator: ", ")))"
+            return .wait("\(used) of \(settings.maxConcurrentBuilds) build slots are in use\(list)")
+        }
+        // First come, first served: only the oldest `free` waiters may go.
+        let ahead = state.waiting.prefix { $0.id != ticket.id }.count
+        return ahead < free ? .admit : .wait("\(ahead) other build\(ahead == 1 ? " is" : "s are") queued first")
+    }
+
+    // MARK: Shared state on disk
+
+    static var stateFile: URL { HeadroomSettings.directory.appendingPathComponent("gate.json") }
+    static var lockFile: URL { HeadroomSettings.directory.appendingPathComponent("gate.lock") }
+
+    /// Runs `body` with the gate state locked across processes (flock), saving what it returns.
+    public static func withState<T>(_ body: (inout State) throws -> T) throws -> T {
+        try FileManager.default.createDirectory(at: HeadroomSettings.directory, withIntermediateDirectories: true)
+        let fd = open(lockFile.path, O_CREAT | O_RDWR, 0o644)
+        guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX) == 0 else { throw CocoaError(.fileLocking) }
+        defer { flock(fd, LOCK_UN) }
+
+        var state = (try? Data(contentsOf: stateFile)).flatMap { try? JSONDecoder.gate.decode(State.self, from: $0) } ?? State()
+        let now = Date()
+        state.reservations.removeAll { now.timeIntervalSince($0.since) >= reservationLifetime }
+        state.waiting.removeAll { kill($0.pid, 0) != 0 } // waiters whose hook process died
+        if let passes = state.passes {
+            let kept = passes.filter { id in state.waiting.contains { $0.id == id } }
+            state.passes = kept.isEmpty ? nil : kept
+        }
+        let result = try body(&state)
+        try JSONEncoder.gate.encode(state).write(to: stateFile, options: .atomic)
+        return result
+    }
+
+    /// Lets a waiting build start the next time its hook looks, within a few seconds.
+    public static func letThrough(_ id: String) throws {
+        try withState { state in
+            guard state.waiting.contains(where: { $0.id == id }) else { return }
+            state.passes = (state.passes ?? []) + [id]
+        }
+    }
+
+    public static func readState() -> State {
+        (try? withState { $0 }) ?? State()
+    }
+}
+
+extension JSONEncoder {
+    static var gate: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        return encoder
+    }
+}
+
+extension JSONDecoder {
+    static var gate: JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }
+}

@@ -1,12 +1,18 @@
 import AppKit
-import Charts
 import HeadroomCore
 import ServiceManagement
 import SwiftUI
 
+/// The menu says what Headroom is doing about the Mac right now, or what it did today, and under that who
+/// holds the memory, with the one thing to do about each. The whole menu takes its tint from whether the
+/// Mac is short of memory.
 public struct PopoverView: View {
     @Bindable var model: AppModel
     var showsFooter: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isSnapshotRender) private var rendering
+    @State private var contentHeight: CGFloat = 0
+    @State private var windowHeight: CGFloat?
 
     public init(model: AppModel, showsFooter: Bool = true) {
         self.model = model
@@ -14,533 +20,520 @@ public struct PopoverView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if let snapshot = model.snapshot {
-                StatusHeader(snapshot: snapshot)
-                AICard(model: model)
-                MetricGrid(model: model, system: snapshot.system)
-                if !snapshot.findings.isEmpty {
-                    Section(title: "What's wrong") {
-                        ForEach(Array(snapshot.findings.enumerated()), id: \.element.id) { index, finding in
-                            // Claude's card already explains and offers actions; keep the rule list short then.
-                            FindingRow(finding: finding, model: model, expanded: model.diagnosis == nil && index < 3)
-                        }
-                    }
-                }
-                Section(title: "Using the most") {
-                    ForEach(snapshot.causes.prefix(6)) { cause in
-                        CauseRow(cause: cause, model: model, total: snapshot.system.physicalMemory)
-                    }
-                }
-            } else {
-                ProgressView("Measuring…")
-                    .frame(maxWidth: .infinity, minHeight: 200)
+        VStack(alignment: .leading, spacing: Lun.space4) {
+            switch model.page {
+            case .disk:
+                JanitorView(model: model)
+            case .ask:
+                AskView(model: model)
+            case .overview:
+                Tabs(model: model)
+                overview
+            case .activity:
+                Tabs(model: model)
+                ActivityView(model: model)
+            case .processes:
+                Tabs(model: model)
+                ProcessesView(model: model)
+            case .system:
+                Tabs(model: model)
+                SystemView(model: model)
+            case .rules:
+                Tabs(model: model)
+                RulesView(model: model)
             }
+        }
+        .padding(Lun.space2)
+        .frame(width: 360)
+        // Its own height whatever the window offers: offered less, text would squeeze instead of running off.
+        .fixedSize(horizontal: false, vertical: true)
+        .background(strained ? Lun.tintSlow : Lun.tintCalm)
+        .foregroundStyle(Lun.ink)
+        .tint(Lun.ink)
+        .overlay(alignment: .bottom) {
+            if let toast = model.toast {
+                Toast(text: toast)
+                    .padding(.bottom, Lun.space6)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            }
+        }
+        // Show all, Show fewer, another page: the window is fitted to the menu (see WindowFit), and the menu
+        // keeps to the top of it while the two differ.
+        .background { if !rendering { WindowFitted { windowHeight = $0 } } }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        .frame(minHeight: heldHeight, maxHeight: rendering ? nil : .infinity, alignment: .top)
+        .animation(reduceMotion ? nil : Lun.settle, value: model.toast)
+        .animation(reduceMotion ? nil : Lun.glide, value: strained)
+        .onExitCommand { if model.page != .overview { model.page = .overview } }
+        // A question left unanswered is a no.
+        .onChange(of: model.page) { _, page in if page != .disk { model.confirmingAutoClean = false } }
+        // Opening the menu again starts from the overview, unless something is still running on another page.
+        .onDisappear {
+            model.confirmingAutoClean = false
+            if model.cleaning == nil && !model.isAsking { model.page = .overview }
+            model.openItem = nil
+        }
+        // The copy is English; keep dates and numbers from switching to the system language.
+        .environment(\.locale, Locale(identifier: "en_GB"))
+    }
+
+    /// Slow, or kept from it by something Headroom has paused: either way the menu turns warm.
+    private var strained: Bool { model.slowSince != nil || !model.holds.isEmpty }
+
+    /// The least height the menu asks of its window: never more than the window has, so a menu that has just
+    /// grown stays at the top and runs off the bottom until the window has grown too, instead of being centred.
+    private var heldHeight: CGFloat? {
+        guard !rendering, contentHeight > 0, let windowHeight else { return nil }
+        return min(contentHeight, windowHeight)
+    }
+
+    @ViewBuilder private var overview: some View {
+        if let snapshot = model.snapshot {
+            NowView(model: model, snapshot: snapshot)
+        } else {
+            ProgressView()
+                .controlSize(.small)
+                .frame(maxWidth: .infinity, minHeight: 120)
+        }
+        VStack(alignment: .leading, spacing: Lun.space2) {
             if let notice = model.notice {
                 Text(notice)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .transition(.opacity)
-            }
-            if showsFooter {
-                Divider()
-                Footer(model: model)
-            }
-        }
-        .padding(16)
-        .frame(width: 420)
-        // The copy is English; keep dates and numbers from switching to the system language.
-        .environment(\.locale, Locale(identifier: "en_US"))
-    }
-}
-
-// MARK: - Header
-
-struct StatusHeader: View {
-    let snapshot: Snapshot
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: snapshot.severity.symbol)
-                .font(.title2)
-                .foregroundStyle(snapshot.severity.color)
-                .frame(width: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(headline)
-                    .font(.headline)
-                Text(subheadline)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            Spacer(minLength: 0)
-        }
-    }
-
-    private var headline: String {
-        switch snapshot.severity {
-        case .critical: "Your Mac is overloaded"
-        case .warning: "Your Mac is under strain"
-        case .info, .ok: "Your Mac has headroom"
-        }
-    }
-
-    private var subheadline: String {
-        let top = snapshot.findings.filter { $0.severity >= .warning }.prefix(2).map(\.title)
-        if !top.isEmpty { return top.joined(separator: " · ") }
-        let s = snapshot.system
-        return "\(Format.bytes(s.physicalMemory - min(s.usedMemory, s.physicalMemory))) memory free · \(Format.bytes(s.diskFree)) disk free"
-    }
-}
-
-// MARK: - Claude
-
-struct AICard: View {
-    let model: AppModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "sparkles")
-                    .foregroundStyle(.purple)
-                Text("Claude")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                if let date = model.diagnosis?.generatedAt {
-                    Text("· \(date, format: .relative(presentation: .named))")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                }
-                Spacer()
-                if model.isDiagnosing {
-                    ProgressView().controlSize(.small)
-                    Text("Asking Claude…")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Button(model.diagnosis == nil ? "Explain" : "Ask again") {
-                        Task { await model.explain() }
-                    }
-                    .buttonStyle(PillButtonStyle())
-                }
-            }
-            if let diagnosis = model.diagnosis {
-                Text(diagnosis.headline)
-                    .font(.callout.weight(.semibold))
+                    .font(Lun.callout)
+                    .foregroundStyle(Lun.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(diagnosis.explanation)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if !model.diagnosisActions.isEmpty {
-                    FlowButtons(actions: model.diagnosisActions, model: model)
-                }
-                if !diagnosis.prevention.isEmpty {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Next time")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        ForEach(diagnosis.prevention, id: \.self) { tip in
-                            Label {
-                                Text(tip).fixedSize(horizontal: false, vertical: true)
-                            } icon: {
-                                Image(systemName: "arrow.turn.down.right")
-                            }
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.top, 2)
-                }
-            } else if !model.isDiagnosing {
-                Text("Ask Claude to read these numbers and say what's wrong and what to do.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
             }
-            if let error = model.diagnosisError {
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(.red)
+            if let paused = model.pausedSummary() {
+                Notice(text: paused, answer: "Resume") { model.resumePaused() }
+            }
+            HStack(spacing: Lun.space1) {
+                AskField(model: model)
+                if showsFooter { SettingsMenu(model: model) }
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            LinearGradient(colors: [.purple.opacity(0.12), .blue.opacity(0.06)], startPoint: .topLeading, endPoint: .bottomTrailing),
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
     }
 }
 
-// MARK: - Metrics
+// MARK: - Tabs
 
-struct MetricGrid: View {
+/// The menu's pages, side by side at the top: what is going on now, and what Headroom did about it.
+struct Tabs: View {
+    @Bindable var model: AppModel
+
+    static let all: [(page: AppModel.Page, name: String)] = [(.overview, "Now"), (.processes, "Processes"), (.activity, "Activity"), (.rules, "Rules")]
+
+    var body: some View {
+        HStack(spacing: Lun.space1) {
+            ForEach(Self.all, id: \.name) { tab in
+                let chosen = model.page == tab.page
+                Button(tab.name) { model.page = tab.page }
+                    .buttonStyle(.plain)
+                    .font(Lun.calloutLabel)
+                    .foregroundStyle(chosen ? Lun.ink : Lun.muted)
+                    .fixedSize()
+                    .padding(.horizontal, 9)
+                    .frame(height: 24)
+                    .background(chosen ? Lun.wash : .clear, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            Spacer()
+        }
+        .padding(.horizontal, Lun.space2)
+        .padding(.top, Lun.space1)
+    }
+}
+
+// MARK: - Activity
+
+/// Everything Headroom did by itself today and yesterday, newest first: what, to whom, for how long and why.
+struct ActivityView: View {
     let model: AppModel
-    let system: SystemStats
-
-    var body: some View {
-        Grid(horizontalSpacing: 10, verticalSpacing: 10) {
-            GridRow {
-                MetricTile(title: "Memory",
-                           value: "\(Format.bytes(system.usedMemory)) of \(Format.bytes(system.physicalMemory))",
-                           caption: "Pressure \(system.pressure.rawValue)",
-                           tint: system.pressure.color,
-                           points: model.memoryHistory, range: 0...1)
-                MetricTile(title: "Swap",
-                           value: Format.bytes(system.swapUsed),
-                           caption: system.swapPerSec >= 1_048_576 ? "Moving \(Format.rate(system.swapPerSec))" : "Of \(Format.bytes(system.swapTotal))",
-                           tint: system.swapPerSec >= 10 * 1_048_576 ? .red : system.swapFraction > 0.7 ? .orange : .accentColor,
-                           points: model.swapHistory, range: nil)
-            }
-            GridRow {
-                MetricTile(title: "CPU",
-                           value: Format.percent(system.cpuUser + system.cpuSystem),
-                           caption: system.cpuSystem > 0.3 ? "\(Format.percent(system.cpuSystem)) in the kernel" : "Load \(String(format: "%.0f", system.loadAverage)) on \(system.cores) cores",
-                           tint: system.cpuSystem > 0.3 ? .orange : .accentColor,
-                           points: model.cpuHistory, range: 0...1)
-                MetricTile(title: "Disk",
-                           value: "\(Format.bytes(system.diskFree)) free",
-                           caption: "I/O \(Format.rate(system.diskReadPerSec + system.diskWritePerSec))",
-                           tint: system.diskFreeFraction < 0.15 ? .orange : .accentColor,
-                           points: model.diskHistory, range: nil)
-            }
-        }
-    }
-}
-
-struct MetricTile: View {
-    let title: String
-    let value: String
-    let caption: String
-    let tint: Color
-    let points: [HistoryPoint]
-    let range: ClosedRange<Double>?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title.uppercased())
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.system(.title3, design: .rounded).weight(.semibold))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Text(caption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Sparkline(points: points, tint: tint, range: range)
-                .frame(height: 26)
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-}
-
-struct Sparkline: View {
-    let points: [HistoryPoint]
-    let tint: Color
-    let range: ClosedRange<Double>?
-
-    var body: some View {
-        let top = range?.upperBound ?? max(points.map(\.value).max() ?? 1, 1)
-        Chart(points) { point in
-            AreaMark(x: .value("Time", point.date), y: .value("Value", point.value))
-                .foregroundStyle(tint.opacity(0.18))
-                .interpolationMethod(.monotone)
-            LineMark(x: .value("Time", point.date), y: .value("Value", point.value))
-                .foregroundStyle(tint)
-                .lineStyle(StrokeStyle(lineWidth: 1.5))
-                .interpolationMethod(.monotone)
-        }
-        .chartXAxis(.hidden)
-        .chartYAxis(.hidden)
-        .chartYScale(domain: 0...top)
-        .chartLegend(.hidden)
-    }
-}
-
-// MARK: - Lists
-
-struct Section<Content: View>: View {
-    let title: String
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title.uppercased())
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-            content
-        }
-    }
-}
-
-struct FindingRow: View {
-    let finding: Finding
-    let model: AppModel
-    var expanded = true
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: finding.severity.symbol)
-                .foregroundStyle(finding.severity.color)
-                .frame(width: 18)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(finding.title)
-                    .font(.callout.weight(.medium))
-                if expanded {
-                    Text(finding.detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                let actions = finding.actions.filter { action in
-                    action.kind != .pause || !(action.causeID.map { model.paused[$0] != nil } ?? false)
-                }
-                if expanded && !actions.isEmpty {
-                    FlowButtons(actions: Array(actions.prefix(3)), model: model)
-                }
-            }
-        }
-    }
-}
-
-struct CauseRow: View {
-    let cause: Cause
-    let model: AppModel
-    let total: UInt64
     @Environment(\.isSnapshotRender) private var rendering
 
+    private static let time: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    private struct Entry: Identifiable {
+        let id: Int
+        let event: HistoryEvent
+    }
+
+    private struct Day: Identifiable {
+        let id: String
+        let entries: [Entry]
+    }
+
     var body: some View {
-        HStack(spacing: 10) {
-            CauseIcon(cause: cause)
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                    Text(cause.title)
-                        .font(.callout.weight(.medium))
-                        .lineLimit(1)
-                    if model.isPaused(cause) {
-                        Text("Paused")
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(.orange.opacity(0.2), in: Capsule())
-                            .foregroundStyle(.orange)
+        let today = Calendar.current.startOfDay(for: Date())
+        let entries = Array(model.activity.enumerated().map { Entry(id: $0.offset, event: $0.element) }.reversed())
+        let days = [Day(id: "Today", entries: entries.filter { $0.event.at >= today }),
+                    Day(id: "Yesterday", entries: entries.filter { $0.event.at < today })].filter { !$0.entries.isEmpty }
+        VStack(alignment: .leading, spacing: Lun.space4) {
+            VStack(alignment: .leading, spacing: Lun.space1) {
+                Text(headline(entries.filter { $0.event.at >= today }.count))
+                    .lunTitle()
+                Text("Everything Headroom did by itself, and why.")
+                    .font(Lun.callout)
+                    .foregroundStyle(Lun.muted)
+            }
+            .padding(.horizontal, Lun.space4)
+            if !model.tally.isEmpty { TallyCard(tally: model.tally) }
+            Today(model: model)
+            BoundedScroll(maxHeight: 360) {
+                VStack(alignment: .leading, spacing: Lun.space4) {
+                    ForEach(days) { day in
+                        VStack(alignment: .leading, spacing: Lun.space2) {
+                            GroupLabel(day.id)
+                            RowGroup(data: Array(day.entries.prefix(rendering ? 4 : 200))) { entry in row(entry.event) }
+                        }
                     }
                 }
-                Text(cause.detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 1) {
-                Text(Format.bytes(cause.footprint))
-                    .font(.callout.weight(.medium))
-                    .monospacedDigit()
-                Text("\(Format.cpu(cause.cpuPercent)) CPU")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-            if rendering {
-                Image(systemName: "ellipsis.circle").foregroundStyle(.secondary)
-            } else {
-                Menu {
-                    actions
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .disabled(!cause.isControllable && cause.repo == nil)
             }
         }
     }
 
-    @ViewBuilder private var actions: some View {
-        if cause.isControllable {
-            if model.isPaused(cause) {
-                Button("Resume") { model.perform(SuggestedAction(kind: .resume, causeID: cause.id, label: "Resume")) }
-            } else {
-                Button("Pause") { model.perform(SuggestedAction(kind: .pause, causeID: cause.id, label: "Pause")) }
-            }
-            if cause.kind == .app {
-                Button("Quit \(cause.title)") { model.perform(SuggestedAction(kind: .quitApp, causeID: cause.id, label: "Quit")) }
-            }
-            Button(cause.processCount == 1 ? "End Process" : "End \(cause.processCount) Processes", role: .destructive) {
-                model.perform(SuggestedAction(kind: .terminate, causeID: cause.id, label: "End"))
+    /// "Stepped in 20 times today".
+    private func headline(_ today: Int) -> String {
+        switch today {
+        case 0: return "Nothing today"
+        case 1: return "Stepped in once today"
+        case 2: return "Stepped in twice today"
+        default: return "Stepped in \(today) times today"
+        }
+    }
+
+    private func row(_ event: HistoryEvent) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Lun.space3) {
+            Image(systemName: symbol(event.kind))
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Lun.muted)
+                .frame(width: 14)
+            VStack(alignment: .leading, spacing: Lun.space1) {
+                HStack(alignment: .firstTextBaseline) {
+                    FadingLine(text: event.who)
+                    Spacer(minLength: Lun.space2)
+                    Text(Self.time.string(from: event.at))
+                        .font(Lun.subheadline)
+                        .foregroundStyle(Lun.muted)
+                        .monospacedDigit()
+                }
+                Text(event.what)
+                    .font(Lun.callout)
+                    .foregroundStyle(Lun.muted)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                if event.kind != .freed {
+                    let project = HeadroomSettings.project(in: event.subject)
+                    if model.leavesAlone(project) {
+                        Text("\(project) is left alone now")
+                            .font(Lun.subheadline)
+                            .foregroundStyle(Lun.muted)
+                    } else {
+                        Button("Never do this to \(project)") { model.leaveAlone(project) }
+                            .buttonStyle(LunLinkStyle())
+                            .font(Lun.subheadline)
+                            .help("Headroom Will Never Hold or Pause This Project’s Work")
+                    }
+                }
             }
         }
-        if cause.repo != nil || cause.appPath != nil {
-            Divider()
-            Button("Show in Finder") { model.perform(SuggestedAction(kind: .revealInFinder, causeID: cause.id, label: "Show")) }
+        .lunRow()
+    }
+
+    private func symbol(_ kind: HistoryEvent.Kind) -> String {
+        switch kind {
+        case .hold: "hourglass"
+        case .pause: "pause.fill"
+        case .freed: "trash"
+        case .ended: "xmark"
+        case .shutDown: "power"
         }
     }
 }
 
-struct CauseIcon: View {
-    let cause: Cause
+// MARK: - Now
+
+/// What Headroom did today, as three numbers side by side.
+struct TallyCard: View {
+    let tally: DayTally
 
     var body: some View {
-        Group {
-            if let appPath = cause.appPath {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: appPath))
-                    .resizable()
-            } else {
-                Image(systemName: cause.kind.symbol)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(cause.kind.tint)
-                    .frame(width: 24, height: 24)
-                    .background(cause.kind.tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            }
+        HStack(spacing: 0) {
+            cell("\(tally.buildsHeld)", tally.buildsHeld == 1 ? "build waited" : "builds waited", none: tally.buildsHeld == 0,
+                 help: "Builds Headroom made wait for their turn, so no more than a few ran at once"
+                     + (tally.heldSeconds >= 60 ? ": \(Format.minutes(tally.heldSeconds)) of waiting in all" : ""))
+            rule
+            cell("\(tally.pauses)", pauses, none: tally.pauses == 0,
+                 help: "Times Headroom froze an agent’s builds and test browsers until there was room again")
+            rule
+            cell(tally.freedBytes == 0 ? "0 GB" : Format.bytes(tally.freedBytes), "disk freed", none: tally.freedBytes == 0,
+                 help: "Finished worktrees, build folders and caches removed today")
         }
-        .frame(width: 24, height: 24)
+        .fixedSize(horizontal: false, vertical: true)
+        .lunCard()
+    }
+
+    private var rule: some View {
+        Rectangle().fill(Lun.hairline).frame(width: 1).padding(.vertical, Lun.space3)
+    }
+
+    private var pauses: String {
+        let word = tally.pauses == 1 ? "pause" : "pauses"
+        return tally.pausedSeconds >= 60 ? "\(word) · \(Format.minutes(tally.pausedSeconds))" : word
+    }
+
+    private func cell(_ value: String, _ caption: String, none: Bool, help: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value)
+                .font(Lun.title2)
+                .monospacedDigit()
+                .opacity(none ? 0.4 : 1)
+            Text(caption)
+                .font(Lun.subheadline)
+                .foregroundStyle(Lun.muted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .padding(.vertical, Lun.space3)
+        .padding(.horizontal, Lun.space4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .help(help)
     }
 }
 
-struct Footer: View {
+/// The builds Headroom is holding back right now: one row, which opens to each build and the way past it.
+struct QueueCard: View {
+    let model: AppModel
+    let running: Int
+    @State private var shows = false
+
+    var body: some View {
+        let waiting = model.gateState.waiting
+        if !waiting.isEmpty {
+            VStack(spacing: 0) {
+                Button { shows.toggle() } label: {
+                    HStack(spacing: Lun.space2) {
+                        FadingLine(text: waiting.count == 1 ? "1 build waiting for a turn" : "\(waiting.count) builds waiting for a turn")
+                        Text("\(running) of \(model.settings.maxConcurrentBuilds) running")
+                            .font(Lun.callout)
+                            .foregroundStyle(Lun.muted)
+                            .monospacedDigit()
+                            .fixedSize()
+                        Image(systemName: shows ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(Lun.faint)
+                            .frame(width: 10)
+                    }
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, Lun.space4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Show the Builds That Are Waiting")
+                if shows {
+                    ForEach(waiting.map(Waiting.init)) { item in
+                        Hairline().padding(.horizontal, Lun.space4)
+                        HStack(spacing: Lun.space3) {
+                            RowText(title: item.ticket.name, line: line(item.ticket))
+                            Spacer(minLength: 0)
+                            Button("Run now") { model.letThrough(item.ticket) }
+                                .buttonStyle(LunButtonStyle(small: true))
+                                .help("Start It Now, Whatever Else Is Running")
+                        }
+                        .padding(.vertical, 10)
+                        .padding(.horizontal, Lun.space4)
+                        .help(item.ticket.reason.map { "Waiting because \($0)" } ?? "")
+                    }
+                }
+            }
+            .lunCard()
+        }
+    }
+
+    private struct Waiting: Identifiable {
+        let ticket: BuildGate.Ticket
+        var id: String { ticket.id }
+    }
+
+    /// "swift test · waiting 3 min".
+    private func line(_ ticket: BuildGate.Ticket) -> String {
+        let now = model.snapshot?.system.timestamp ?? Date()
+        let waited = Format.duration(max(0, now.timeIntervalSince(ticket.since)))
+        return [ticket.build, "waiting \(waited)"].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+/// At the end of the status line: Claude thinking, a way to ask again, or a way to ask at all.
+struct ClaudeControl: View {
+    let model: AppModel
+
+    var body: some View {
+        if model.isDiagnosing {
+            HStack(spacing: Lun.space15) {
+                ProgressView().controlSize(.mini)
+                Text("Claude is looking")
+            }
+            .font(Lun.callout)
+            .foregroundStyle(Lun.muted)
+        } else if model.diagnosis != nil {
+            IconButton(symbol: "arrow.clockwise", help: "Ask Claude Again", small: true) {
+                Task { await model.explain() }
+            }
+        } else {
+            Button("Ask Claude") { Task { await model.explain() } }
+                .buttonStyle(LunButtonStyle(small: true))
+        }
+    }
+}
+
+// MARK: - Today
+
+/// The day's slow moments, newest first, folded away until asked for. A row leads to Claude's fuller
+/// answer about it.
+struct Today: View {
+    let model: AppModel
+    @State private var shows = false
+
+    private static let most = 5
+    private static let time: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    var body: some View {
+        let slow = model.slowSince != nil
+        // Under a slowdown that is still going, the rows are the earlier ones.
+        let moments = Array((slow ? model.moments.filter { !$0.ongoing } : model.moments).reversed())
+        if !moments.isEmpty {
+            VStack(alignment: .leading, spacing: Lun.space2) {
+                GroupLabel(text: summary(moments.count, earlier: slow)) {
+                    Button(shows ? "Hide" : "Show") { shows.toggle() }
+                        .buttonStyle(LunLinkStyle())
+                }
+                if shows {
+                    VStack(spacing: 0) {
+                        ForEach(Array(moments.prefix(Self.most).enumerated()), id: \.element.id) { index, moment in
+                            if index > 0 { Hairline().padding(.horizontal, Lun.space4) }
+                            MomentRow(moment: moment, time: Self.time.string(from: moment.start)) { model.ask(about: moment) }
+                        }
+                    }
+                    .lunCard()
+                }
+            }
+        }
+    }
+
+    private func summary(_ count: Int, earlier: Bool) -> String {
+        let when = earlier ? "earlier today" : "today"
+        switch count {
+        case 1: return "Slow once \(when)"
+        case 2: return "Slow twice \(when)"
+        default: return "Slow \(count) times \(when)"
+        }
+    }
+}
+
+struct MomentRow: View {
+    let moment: SlowMoment
+    let time: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: Lun.space3) {
+                Circle().fill(Lun.slow).frame(width: 8, height: 8)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }
+                // The time sits on the title's line only, so the reason under it gets the row's full width.
+                VStack(alignment: .leading, spacing: Lun.space1) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(Format.minutes(moment.duration)).font(Lun.body)
+                        Spacer(minLength: Lun.space2)
+                        Text(time)
+                            .font(Lun.subheadline)
+                            .foregroundStyle(Lun.muted)
+                    }
+                    .monospacedDigit()
+                    Text(moment.reason ?? moment.cause)
+                        .font(Lun.callout)
+                        .foregroundStyle(Lun.muted)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .lunRow()
+            .background(hovering ? Lun.hover : .clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .animation(Lun.quick, value: hovering)
+        .onHover { hovering = $0 }
+        .help("Ask Claude About This")
+    }
+}
+
+// MARK: - Settings
+
+/// The menu itself is the system's; only its button is Lun's.
+struct SettingsMenu: View {
     @Bindable var model: AppModel
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @Environment(\.isSnapshotRender) private var rendering
 
     var body: some View {
-        HStack(spacing: 14) {
-            if rendering {
-                Image(systemName: "gearshape").foregroundStyle(.secondary)
-            } else {
-                Menu {
-                    Toggle("Explain Automatically When Critical", isOn: $model.autoExplain)
-                    Toggle("Open at Login", isOn: $launchAtLogin)
-                } label: {
-                    Image(systemName: "gearshape")
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .onChange(of: launchAtLogin) { _, enabled in
-                    do {
-                        if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-                    } catch {
-                        launchAtLogin = SMAppService.mainApp.status == .enabled
+        if rendering {
+            IconLabel(symbol: "gearshape").foregroundStyle(Lun.muted)
+        } else {
+            Menu {
+                Toggle("Make Room Automatically", isOn: Binding { model.settings.stepsIn } set: { model.settings.autoRelief = $0 })
+                Toggle("Explain Slowdowns Automatically", isOn: $model.autoExplain)
+                Button("Free Up Space…") { model.page = .disk }
+                Toggle("Clean Up Every Day…", isOn: Binding { model.settings.cleansUp } set: { on in
+                    if on {
+                        // The question is asked on the page that shows what would go.
+                        model.page = .disk
+                        model.confirmingAutoClean = true
+                    } else {
+                        model.turnOffAutoClean()
                     }
+                })
+                Divider()
+                Toggle("Build Gate", isOn: $model.settings.gateEnabled)
+                Picker("Builds at Once", selection: $model.settings.maxConcurrentBuilds) {
+                    ForEach(1...4, id: \.self) { Text("\($0)").tag($0) }
+                }
+                if model.hookInstalled {
+                    Button("Remove Gate from Claude Code") { model.uninstallHook() }
+                } else {
+                    Button("Add Gate to Claude Code") { model.installHook() }
+                }
+                Divider()
+                Toggle("Open at Login", isOn: $launchAtLogin)
+                Button("Open Activity Monitor") {
+                    NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
+                }
+                Divider()
+                Button("Quit Headroom") { NSApp.terminate(nil) }
+            } label: {
+                IconLabel(symbol: "gearshape")
+            }
+            .menuStyle(.button)
+            .buttonStyle(IconButtonStyle())
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Settings")
+            .onChange(of: launchAtLogin) { _, enabled in
+                do {
+                    if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+                } catch {
+                    launchAtLogin = SMAppService.mainApp.status == .enabled
                 }
             }
-            Spacer()
-            Button("Activity Monitor") {
-                NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
-            }
-            .buttonStyle(LinkButtonStyle())
-            Button("Quit") { NSApp.terminate(nil) }
-                .buttonStyle(LinkButtonStyle())
-        }
-    }
-}
-
-struct FlowButtons: View {
-    let actions: [SuggestedAction]
-    let model: AppModel
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) { buttons }
-            VStack(alignment: .leading, spacing: 6) { buttons }
-        }
-    }
-
-    private var buttons: some View {
-        ForEach(actions) { action in
-            Button(action.label) { model.perform(action) }
-                .buttonStyle(PillButtonStyle())
-        }
-    }
-}
-
-/// Drawn in SwiftUI (not NSButton) so it looks the same in the menu and in rendered screenshots.
-struct PillButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.caption.weight(.medium))
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(Color.primary.opacity(configuration.isPressed ? 0.16 : 0.08), in: Capsule())
-            .contentShape(Capsule())
-    }
-}
-
-struct LinkButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.caption)
-            .foregroundStyle(Color.accentColor.opacity(configuration.isPressed ? 0.6 : 1))
-            .contentShape(Rectangle())
-    }
-}
-
-extension EnvironmentValues {
-    /// True while `HeadroomApp --render` draws the popover offscreen.
-    @Entry public var isSnapshotRender = false
-}
-
-// MARK: - Styling
-
-extension Severity {
-    public var color: Color {
-        switch self {
-        case .ok: .green
-        case .info: .blue
-        case .warning: .orange
-        case .critical: .red
-        }
-    }
-
-    public var symbol: String {
-        switch self {
-        case .ok: "checkmark.circle.fill"
-        case .info: "info.circle.fill"
-        case .warning: "exclamationmark.triangle.fill"
-        case .critical: "exclamationmark.octagon.fill"
-        }
-    }
-}
-
-extension MemoryPressure {
-    var color: Color {
-        switch self {
-        case .normal: .green
-        case .warning: .orange
-        case .critical: .red
-        }
-    }
-}
-
-extension CauseKind {
-    var symbol: String {
-        switch self {
-        case .build: "hammer.fill"
-        case .languageServer: "curlybraces"
-        case .agent: "sparkles"
-        case .app: "app.fill"
-        case .system: "gearshape.fill"
-        case .other: "terminal.fill"
-        }
-    }
-
-    var tint: Color {
-        switch self {
-        case .build: .orange
-        case .languageServer: .purple
-        case .agent: .pink
-        case .app: .blue
-        case .system: .gray
-        case .other: .teal
         }
     }
 }

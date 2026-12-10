@@ -32,6 +32,8 @@ public struct DiagnosisSettings: Codable, Sendable {
     /// Low effort keeps automatic diagnoses fast and cheap; the Explain button asks for more.
     public var autoEffort = "low"
     public var manualEffort = "medium"
+    /// Questions in the Ask box should answer in seconds.
+    public var askEffort = "low"
 
     public init() {}
 }
@@ -48,9 +50,9 @@ public enum DiagnosisService {
         return nil
     }
 
-    public static func diagnose(snapshot: Snapshot, trend: TrendSummary?, paused: Set<String>, effort: String,
-                                backend: DiagnosisBackend) async throws -> Diagnosis {
-        let user = DiagnosisPrompt.userMessage(snapshot: snapshot, trend: trend, paused: paused)
+    public static func diagnose(snapshot: Snapshot, trend: TrendSummary?, paused: Set<String>, disk: DiskReport? = nil,
+                                effort: String, backend: DiagnosisBackend) async throws -> Diagnosis {
+        let user = DiagnosisPrompt.userMessage(snapshot: snapshot, trend: trend, paused: paused, disk: disk)
         let data = try await backend.complete(system: DiagnosisPrompt.system, user: user, schema: Diagnosis.schema, effort: effort)
         do {
             var diagnosis = try JSONDecoder().decode(Diagnosis.self, from: data)

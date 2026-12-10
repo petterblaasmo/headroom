@@ -46,6 +46,20 @@ private func action(_ kind: String, _ causeID: String, pid: Int = 0) -> Diagnosi
     #expect(diagnosis.validated(against: snapshot()).isEmpty)
 }
 
+@Test func targetsAreTheCausesItActsOn() {
+    let diagnosis = Diagnosis(headline: "", explanation: "", actions: [
+        action("quitApp", "app:/Applications/Mail.app"),
+        action("pause", "build:40"),
+        action("pause", "build:does-not-exist"),
+    ], prevention: [])
+    let before = snapshot()
+    let targets = diagnosis.targets(in: before)
+    #expect(targets == ["app:/Applications/Mail.app", "build:40"])
+    var after = before
+    after.causes.removeAll { $0.id == "app:/Applications/Mail.app" }
+    #expect(!targets.allSatisfy { after.cause($0) != nil })
+}
+
 @Test func schemaIsValidJSON() throws {
     let object = try JSONSerialization.jsonObject(with: Data(Diagnosis.schema.utf8)) as? [String: Any]
     #expect(object?["type"] as? String == "object")
@@ -61,4 +75,14 @@ private func action(_ kind: String, _ causeID: String, pid: Int = 0) -> Diagnosi
     #expect(causes.map { $0["id"] as? String } == ["app:/Applications/T3 Code.app", "app:/Applications/Mail.app", "build:40", "proc:WindowServer"])
     #expect(causes.first { $0["id"] as? String == "build:40" }?["paused"] as? Bool == true)
     #expect(payload["agentHostIDs"] as? [String] == ["app:/Applications/T3 Code.app"])
+}
+
+@Test func promptCarriesTheDiskScanWithoutPaths() throws {
+    let item = CleanupItem(id: "worktree:/Users/you/wt", kind: .worktree, title: "app · feat/x", detail: "", path: "/Users/you/wt",
+                           bytes: 5 * 1_073_741_824, safety: .safe, reason: "", lastUsed: nil, steps: [])
+    let report = DiskReport(scannedAt: Date(), duration: 1, freeBytes: 0, totalBytes: 0, checkouts: 1, items: [item])
+    let message = DiagnosisPrompt.userMessage(snapshot: snapshot(), trend: nil, paused: [], disk: report)
+    #expect(message.contains("\"safeGB\":5"))
+    #expect(message.contains("app · feat/x: worktree, 5.0 GB"))
+    #expect(!message.contains("/Users/you"))
 }
