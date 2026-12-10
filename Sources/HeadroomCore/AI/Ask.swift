@@ -52,7 +52,7 @@ public enum AskPrompt {
     means memory ran out; say who filled it.
     - When something can be done, say what: pause a build, let Headroom's build gate allow fewer builds, \
     "Free up space" in Headroom's menu, or a change in how they work.
-    - Plain English, no markdown, 2-6 sentences. followUps: up to 3 short questions this data can answer.
+    - Plain, exact, a little dry. British spelling, no exclamation marks, no markdown, 2-4 sentences. followUps: up to 3 short questions this data can answer.
     """
 
     public static func userMessage(question: String, conversation: [AskTurn], rows: [MinuteRow], snapshot: Snapshot?,
