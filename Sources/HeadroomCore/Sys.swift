@@ -212,6 +212,37 @@ enum Sys {
         return result > 0 ? result : pid
     }
 
+    /// The TCP ports a process listens on, and the local port of each connection it has open.
+    /// A connection on a port the process listens on is one it accepted: a client of its server.
+    static func tcpSockets(_ pid: pid_t) -> (listening: Set<Int>, connected: [Int]) {
+        let stride = MemoryLayout<proc_fdinfo>.stride
+        let needed = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+        guard needed > 0 else { return ([], []) }
+        // Room for a few more, in case it opens some between the two calls.
+        var descriptors = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(needed) / stride + 16)
+        let filled = descriptors.withUnsafeMutableBufferPointer {
+            proc_pidinfo(pid, PROC_PIDLISTFDS, 0, $0.baseAddress, Int32($0.count * stride))
+        }
+        guard filled > 0 else { return ([], []) }
+        var listening: Set<Int> = []
+        var connected: [Int] = []
+        let size = Int32(MemoryLayout<socket_fdinfo>.size)
+        for descriptor in descriptors.prefix(Int(filled) / stride) where descriptor.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) {
+            var info = socket_fdinfo()
+            guard proc_pidfdinfo(pid, descriptor.proc_fd, PROC_PIDFDSOCKETINFO, &info, size) == size,
+                  info.psi.soi_kind == Int32(SOCKINFO_TCP) else { continue }
+            let tcp = info.psi.soi_proto.pri_tcp
+            // The port is kept in network byte order in the low half of an int.
+            let port = Int(UInt16(bigEndian: UInt16(truncatingIfNeeded: tcp.tcpsi_ini.insi_lport)))
+            if tcp.tcpsi_state == TSI_S_LISTEN {
+                listening.insert(port)
+            } else if tcp.tcpsi_state == TSI_S_ESTABLISHED {
+                connected.append(port)
+            }
+        }
+        return (listening, connected)
+    }
+
     @discardableResult
     static func signal(_ signal: Int32, pids: [pid_t]) -> [pid_t] {
         pids.filter { kill($0, signal) != 0 }

@@ -46,6 +46,20 @@ private func action(_ kind: String, _ causeID: String, pid: Int = 0) -> Diagnosi
     #expect(diagnosis.validated(against: snapshot()).isEmpty)
 }
 
+@Test func targetsAreTheCausesItActsOn() {
+    let diagnosis = Diagnosis(headline: "", explanation: "", actions: [
+        action("quitApp", "app:/Applications/Mail.app"),
+        action("pause", "build:40"),
+        action("pause", "build:does-not-exist"),
+    ], prevention: [])
+    let before = snapshot()
+    let targets = diagnosis.targets(in: before)
+    #expect(targets == ["app:/Applications/Mail.app", "build:40"])
+    var after = before
+    after.causes.removeAll { $0.id == "app:/Applications/Mail.app" }
+    #expect(!targets.allSatisfy { after.cause($0) != nil })
+}
+
 @Test func schemaIsValidJSON() throws {
     let object = try JSONSerialization.jsonObject(with: Data(Diagnosis.schema.utf8)) as? [String: Any]
     #expect(object?["type"] as? String == "object")
