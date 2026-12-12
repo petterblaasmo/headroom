@@ -38,7 +38,7 @@ Off until you switch it on, and the question it asks first shows what the first 
 
 | Kind | Removed when |
 |---|---|
-| Worktree | Its pull request is merged or closed (or its HEAD is already in the main branch), it has no uncommitted changes, nothing has used it for 3 days, and no process works in it. Removed with `git worktree remove`, never `--force`; the branch stays. |
+| Worktree | Its pull request is merged or closed (or its HEAD is already in the main branch), it has no uncommitted changes, nothing has used it for 3 days (1 day once its T3 Code thread is settled), no process works in it, and no T3 Code thread in it is unsettled or snoozed. Removed with `git worktree remove`, never `--force`; the branch stays. |
 | Build output (`.build`, `node_modules`, `.next`…) | git still ignores the folder and tracks nothing inside it |
 | Caches | Unused for a week |
 
