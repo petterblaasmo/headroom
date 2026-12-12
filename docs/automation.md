@@ -7,7 +7,7 @@ Headroom acts by the rules on its Rules page and no others. Each can be changed 
 | Rule | Default | Options | Setting |
 |---|---|---|---|
 | Make builds take turns | on | 1 to 6 at once (2) | `gateEnabled`, `maxConcurrentBuilds` |
-| Longest wait for a build | 8 min | 1, 2, 4, 8 min | `maxWaitSeconds` |
+| Longest wait for a build | 8 min | 1, 2, 4, 8 min. After it, the build runs if memory keeps up and is refused if not | `maxWaitSeconds` |
 | Pause work when memory runs short | on | | `autoRelief` |
 | Longest pause | 5 min | 1, 2, 5, 10 min | `longestPauseSeconds` |
 | End servers nobody uses | off | after 30 min to 8 h (2 h) | `autoEndServers`, `endServersAfterSeconds` |

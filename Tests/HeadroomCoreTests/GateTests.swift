@@ -169,3 +169,9 @@ private func build(_ pid: Int32) -> Cause {
     let old = Data(#"{"gateEnabled":true,"maxConcurrentBuilds":3,"maxWaitSeconds":480}"#.utf8)
     #expect(try JSONDecoder().decode(HeadroomSettings.self, from: old).maxConcurrentBuilds == 3)
 }
+
+@Test func aBuildPastTheLongestWaitRunsWhenMemoryKeepsUp() {
+    #expect(BuildGate.runsAfterLongestWait(stats(pressure: .normal)))
+    #expect(!BuildGate.runsAfterLongestWait(stats(pressure: .warning)))
+    #expect(!BuildGate.runsAfterLongestWait(stats(pressure: .normal, swapRate: 40 * 1_048_576)))
+}
