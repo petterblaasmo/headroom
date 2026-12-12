@@ -312,3 +312,11 @@ private func snapshot(_ causes: [Cause]) -> Snapshot {
     recent.quietFor = 300
     #expect(!recent.serversMayEnd(after: 7_200, threads: .settled))
 }
+
+@Test func simulatorsGoSoonerWhileNoT3ThreadIsWorking() {
+    #expect(Simulators.shutAfter(14_400, agentsWorking: false) == 1_800)
+    #expect(Simulators.shutAfter(14_400, agentsWorking: true) == 14_400)
+    #expect(Simulators.shutAfter(14_400, agentsWorking: nil) == 14_400)
+    // A rule set shorter than half an hour keeps its own time.
+    #expect(Simulators.shutAfter(600, agentsWorking: false) == 600)
+}
