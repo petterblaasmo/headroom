@@ -138,7 +138,7 @@ func gate() async {
             case .wait(let why):
                 ticket.reason = why
                 if Date().timeIntervalSince(started) < Double(settings.maxWaitSeconds) {
-                    state.waiting.insert(ticket, at: state.waiting.firstIndex { $0.since > ticket.since } ?? state.waiting.endIndex)
+                    state.enqueue(ticket)
                 }
             }
             return verdict
@@ -156,6 +156,11 @@ func gate() async {
             exit(0)
         case let .wait(why):
             reason = why
+            // Asked once, and only for a build that has to wait: it costs T3 Code a fraction of a second.
+            if ticket.fromPerson == nil {
+                ticket.fromPerson = ProcessInfo.processInfo.environment["T3CODE_THREAD_ID"]
+                    .flatMap(AgentThreads.startedByPerson) ?? false
+            }
             if waited >= Double(settings.maxWaitSeconds) {
                 recordHold(ticket, started: started, waited: waited, note: "\(why), then told to try again")
                 hookOutput([

@@ -118,6 +118,32 @@ private func build(_ pid: Int32) -> Cause {
     #expect(try JSONDecoder.gate.decode(BuildGate.State.self, from: old) == BuildGate.State())
 }
 
+@Test func aPersonsThreadGoesBeforeAgentsThreadsThenOldestFirst() {
+    let now = Date()
+    func ticket(_ id: String, _ age: TimeInterval, person: Bool?) -> BuildGate.Ticket {
+        BuildGate.Ticket(id: id, pid: 1, since: now.addingTimeInterval(-age), cwd: "/w", command: "swift build", fromPerson: person)
+    }
+    var state = BuildGate.State()
+    state.enqueue(ticket("agent-old", 300, person: false))
+    state.enqueue(ticket("unknown", 200, person: nil))
+    state.enqueue(ticket("person-new", 10, person: true))
+    state.enqueue(ticket("person-old", 100, person: true))
+    state.enqueue(ticket("agent-new", 5, person: false))
+    #expect(state.waiting.map(\.id) == ["person-old", "person-new", "agent-old", "unknown", "agent-new"])
+    var settings = HeadroomSettings()
+    settings.maxConcurrentBuilds = 1
+    #expect(BuildGate.decide(ticket: state.waiting[0], state: state, runningBuilds: [], pressure: .normal, settings: settings) == .admit)
+    #expect(BuildGate.decide(ticket: state.waiting[2], state: state, runningBuilds: [], pressure: .normal, settings: settings) != .admit)
+}
+
+@Test func whoStartedAThreadComesFromT3Code() {
+    func show(_ fields: String) -> AgentThreads.Run { { _ in #"{"thread":{\#(fields)}}"# } }
+    #expect(AgentThreads.startedByPerson("t", run: show(#""createdBy":"user","parentThreadId":null"#)) == true)
+    #expect(AgentThreads.startedByPerson("t", run: show(#""createdBy":"agent","parentThreadId":null"#)) == false)
+    #expect(AgentThreads.startedByPerson("t", run: show(#""createdBy":"user","parentThreadId":"p""#)) == false)
+    #expect(AgentThreads.startedByPerson("t", run: { _ in nil }) == nil)
+}
+
 @Test func theBuildIsPickedOutOfWhatTheAgentWrappedAroundIt() {
     #expect(BuildGate.heavyPart(of: "cd ~/app && swift test 2>&1 | tail -5") == "swift test")
     #expect(BuildGate.heavyPart(of: "git status") == nil)
