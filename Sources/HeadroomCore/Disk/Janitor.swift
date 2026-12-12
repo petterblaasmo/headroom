@@ -165,10 +165,12 @@ public enum Janitor {
         let done = Locked(0)
         let items = Locked<[CleanupItem]>([])
         let repoInfo = repoFacts.value
+        let threads = AgentThreads()
         concurrently(checkouts, workers: 4) { checkout in
             let restore = DiskUsage.throttleIO()
             defer { DiskUsage.restoreIOPolicy(restore) }
-            let facts = CheckoutFacts.gather(checkout, repo: repoInfo[checkout.repo] ?? RepoFacts(), live: live, now: now)
+            let facts = CheckoutFacts.gather(checkout, repo: repoInfo[checkout.repo] ?? RepoFacts(), live: live, now: now,
+                                             threads: threads)
             if let item = item(for: facts, now: now) { items.mutate { $0.append(item) } }
             let count = done.mutate { $0 += 1; return $0 }
             progress(ScanProgress(done: count, total: total, current: checkout.root))
@@ -208,14 +210,17 @@ public enum Janitor {
 
         if facts.live { return output(.keep, "A running process is working in this folder.") }
         if idle < day { return output(.keep, "Used in the last day.") }
+        // A thread that is not settled yet, snoozed ones included, will come back to its worktree.
+        let threadOpen = facts.thread == .working || facts.thread == .open
 
-        if checkout.isWorktree, !checkout.locked, !facts.dirty, idle >= 3 * day, let saved = facts.savedReason,
+        if checkout.isWorktree, !checkout.locked, !facts.dirty, !threadOpen, idle >= facts.worktreeAge, let saved = facts.savedReason,
            let bytes = facts.worktreeSize?.reclaimable, bytes >= minimumBytes {
             let extras = facts.extras.prefix(3).joined(separator: ", ")
             let safety: CleanupSafety = facts.extras.isEmpty ? .safe : .check
+            let settled = facts.thread == .settled ? " Its T3 Code thread is settled." : ""
             let reason = facts.extras.isEmpty
-                ? "\(saved). No uncommitted changes; the branch and its commits stay in the repo."
-                : "\(saved), but removing it also deletes ignored files: \(extras)."
+                ? "\(saved).\(settled) No uncommitted changes; the branch and its commits stay in the repo."
+                : "\(saved),\(settled.isEmpty ? "" : " its T3 Code thread is settled,") but removing it also deletes ignored files: \(extras)."
             return CleanupItem(id: "worktree:\(checkout.root)", kind: .worktree, title: title,
                                detail: "\(saved) · \(used)", path: checkout.root, bytes: bytes, safety: safety,
                                reason: reason, lastUsed: facts.lastActivity,
@@ -230,6 +235,8 @@ public enum Janitor {
             reason = "Main checkout. \(rebuild)"
         } else if facts.dirty {
             reason = "Has uncommitted changes, so the worktree stays. \(rebuild)"
+        } else if threadOpen {
+            reason = "Its T3 Code thread is not settled yet, so the worktree stays. \(rebuild)"
         } else if let pr = facts.pullRequest, pr.state == "OPEN" {
             reason = "PR #\(pr.number) is still open, so the worktree stays. \(rebuild)"
         } else if facts.savedReason == nil {
@@ -571,6 +578,12 @@ struct CheckoutFacts: Sendable {
     var mergedIntoDefault: Bool
     /// Only measured when the worktree could be removed.
     var worktreeSize: DiskUsage.Size?
+    /// What T3 Code's threads are doing in it. Only asked for worktrees.
+    var thread: AgentThreads.Activity = .unknown
+
+    /// How long a worktree must sit unused before it may be removed: a day once T3 Code says its thread is
+    /// settled, since nobody is coming back to it, and three days otherwise.
+    var worktreeAge: TimeInterval { thread == .settled ? Janitor.day : 3 * Janitor.day }
 
     /// Why the work in this checkout is safe elsewhere, or nil if it may not be.
     var savedReason: String? {
@@ -580,7 +593,8 @@ struct CheckoutFacts: Sendable {
         return nil
     }
 
-    static func gather(_ checkout: Janitor.Checkout, repo: RepoFacts, live: LiveFolders, now: Date) -> CheckoutFacts {
+    static func gather(_ checkout: Janitor.Checkout, repo: RepoFacts, live: LiveFolders, now: Date,
+                       threads: AgentThreads? = nil) -> CheckoutFacts {
         let git = Subprocess.locate("git") ?? "/usr/bin/git"
         let root = checkout.root
         let status = Subprocess.run(git, ["status", "--porcelain", "--untracked-files=normal"], in: root, timeout: 60)
@@ -613,7 +627,8 @@ struct CheckoutFacts: Sendable {
             dirty: !status.succeeded || !status.output.isEmpty, extras: extras, buildOutput: outputs,
             pullRequest: checkout.branch.flatMap { repo.pullRequests[$0] }, mergedIntoDefault: merged)
         let idle = now.timeIntervalSince(lastActivity)
-        if checkout.isWorktree, !facts.live, !facts.dirty, idle >= 3 * Janitor.day, facts.savedReason != nil {
+        if checkout.isWorktree, idle >= Janitor.day, let threads { facts.thread = threads.ask(root, now: now) }
+        if checkout.isWorktree, !facts.live, !facts.dirty, idle >= facts.worktreeAge, facts.savedReason != nil {
             // Build output was measured above; don't walk it twice.
             let outputPaths = Set(outputs.map(\.path))
             facts.worktreeSize = outputs.reduce(DiskUsage.measure(root, skipping: outputPaths)) { $0 + $1.size }

@@ -7,7 +7,8 @@ import Testing
     let gb: UInt64 = 1_073_741_824
 
     func facts(worktree: Bool = true, idleDays: Double = 5, live: Bool = false, dirty: Bool = false,
-               extras: [String] = [], pr: String? = nil, merged: Bool = false, outputGB: UInt64 = 2) -> CheckoutFacts {
+               extras: [String] = [], pr: String? = nil, merged: Bool = false, outputGB: UInt64 = 2,
+               thread: AgentThreads.Activity = .unknown) -> CheckoutFacts {
         let root = worktree ? "/Users/you/.t3/worktrees/app/t3-1" : "/Users/you/Developer/app"
         let checkout = Janitor.Checkout(root: root, repo: "/Users/you/Developer/app", isWorktree: worktree,
                                         branch: "feat/search", locked: false)
@@ -17,8 +18,8 @@ import Testing
             checkout: checkout, project: "app", live: live, lastActivity: now.addingTimeInterval(-idleDays * 86_400),
             dirty: dirty, extras: extras, buildOutput: [output],
             pullRequest: pr.map { PullRequest(number: 7, state: $0, headRefName: "feat/search", url: "") },
-            mergedIntoDefault: merged)
-        if worktree, !live, !dirty, idleDays >= 3, facts.savedReason != nil {
+            mergedIntoDefault: merged, thread: thread)
+        if worktree, !live, !dirty, idleDays * 86_400 >= facts.worktreeAge, facts.savedReason != nil {
             facts.worktreeSize = DiskUsage.Size(allocated: (outputGB + 1) * gb, reclaimable: (outputGB + 1) * gb)
         }
         return facts
@@ -48,6 +49,23 @@ import Testing
         #expect(item.reason.contains("PR #7 is still open"))
         #expect(item.steps == [.deleteBuildOutput(checkout: "/Users/you/.t3/worktrees/app/t3-1",
                                                   path: "/Users/you/.t3/worktrees/app/t3-1/.build")])
+    }
+
+    @Test func anUnsettledOrSnoozedT3ThreadKeepsItsWorktree() throws {
+        for thread in [AgentThreads.Activity.open, .working] {
+            let item = try #require(Janitor.item(for: facts(pr: "MERGED", thread: thread), now: now))
+            #expect(item.kind == .buildOutput)
+            #expect(item.reason.contains("not settled"))
+        }
+    }
+
+    @Test func aSettledT3ThreadsWorktreeGoesAfterADay() throws {
+        let settled = try #require(Janitor.item(for: facts(idleDays: 1.5, pr: "MERGED", thread: .settled), now: now))
+        #expect(settled.kind == .worktree)
+        #expect(settled.safety == .safe)
+        #expect(settled.reason.contains("settled"))
+        let unknown = try #require(Janitor.item(for: facts(idleDays: 1.5, pr: "MERGED"), now: now))
+        #expect(unknown.kind == .buildOutput)
     }
 
     @Test func uncommittedChangesNeverRemoveTheWorktree() throws {
