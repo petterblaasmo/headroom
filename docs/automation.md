@@ -21,6 +21,7 @@ The settings live in `~/Library/Application Support/Headroom/settings.json`. The
 ## What each rule will not do
 
 - **Pausing** never touches an agent, only what it runs, and never a dev server unless you press Pause yourself.
+- **Pausing** asks T3 Code first, through `t3 thread list`, which agents are in the middle of a turn. Their builds are paused only when nothing else big enough is left; the Activity page says so when that happens. Without `t3`, every agent counts as idle, as before. Headroom asks the agents nothing, since a busy thread reads a message only once its turn is over.
 - **Ending servers** only applies to checkouts with no agent in them, and only to servers whose ports Headroom can see.
 - **Shutting a simulator down** keeps what is installed in it.
 - **A project that is left alone** is never held in line, paused or ended. The quickest way to add one is "Never do this to …" under a row on the Activity page.
