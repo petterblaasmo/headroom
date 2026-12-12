@@ -75,6 +75,19 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
     /// Nothing but leftovers: no agent is around to miss them.
     public var isLeftover: Bool { agentIDs.isEmpty && !leftoverIDs.isEmpty }
 
+    /// Whether the rule for unused servers may end its servers, given what T3 Code says of the threads here.
+    /// A working thread keeps them, connected or not. Once every thread is settled, nobody is coming back for
+    /// them, so they go as soon as nothing has been connected for a while, even with the agent's session still
+    /// open. Otherwise only servers no agent sits beside go, and only after `after`.
+    public func serversMayEnd(after: TimeInterval, threads: AgentThreads.Activity?) -> Bool {
+        guard !ports.isEmpty else { return false }
+        switch threads {
+        case .working: return false
+        case .settled: return !leftoverIDs.isEmpty
+        default: return isLeftover && quietFor >= after
+        }
+    }
+
     private func count(_ ids: [String], _ one: String) -> String? {
         ids.isEmpty ? nil : ids.count == 1 ? one : "\(ids.count) \(one)s"
     }
