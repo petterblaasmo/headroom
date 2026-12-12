@@ -30,6 +30,16 @@ public enum ProcessControl {
 public enum Simulators {
     /// How long no app must have done anything in a simulator before it is called unused.
     public static let unusedAfter: TimeInterval = 600
+    /// How long an unused simulator is kept while no T3 Code thread is working anywhere.
+    public static let unusedWhileNoAgentWorks: TimeInterval = 1_800
+
+    /// How long a simulator must sit unused before the rule shuts it down. Nothing records which thread booted
+    /// a simulator, so this goes by the whole Mac: while no T3 Code thread is working anywhere, no agent is
+    /// about to run a test in it, and half an hour is enough. `agentsWorking` is nil while T3 Code has not
+    /// answered for every agent's checkout, and then the rule's own time holds.
+    public static func shutAfter(_ rule: TimeInterval, agentsWorking: Bool?) -> TimeInterval {
+        agentsWorking == false ? min(rule, unusedWhileNoAgentWorks) : rule
+    }
     /// CPU, in percent of one core, that the apps open in a simulator use together when someone is using them.
     public static let busyCPU = 1.0
 

@@ -122,15 +122,31 @@ extension AppModel {
         show(toast: "Shutting down \(simulator.title)")
     }
 
-    /// Switched on, shuts down the simulators nothing has been done in for the time the rule gives. Never one
-    /// that is left alone.
+    /// Switched on, shuts down the simulators nothing has been done in for the time the rule gives, or for half
+    /// an hour while no T3 Code thread is working anywhere. Never one that is left alone.
     func considerSimulators(_ next: Snapshot, enabled: Bool? = nil, after: TimeInterval? = nil) {
         shuttingDown = shuttingDown.filter { next.cause($0) != nil }
         guard actsOnProcesses, enabled ?? settings.shutsSimulators else { return }
-        for simulator in next.unusedSimulators(after: after ?? settings.shutSimulatorsAfter)
-            where !settings.leavesAlone(simulator.title) {
-            shut(simulator, at: next.system.timestamp, note: "unused for \(Format.minutes(simulator.quietFor))")
+        // A test that passes its own time gets exactly that.
+        let idleMac = after == nil && !next.simulators.isEmpty ? !(agentsWorkingAnywhere(next) ?? true) : false
+        let wait = after ?? Simulators.shutAfter(settings.shutSimulatorsAfter, agentsWorking: idleMac ? false : nil)
+        for simulator in next.unusedSimulators(after: wait) where !settings.leavesAlone(simulator.title) {
+            let why = "unused for \(Format.minutes(simulator.quietFor))"
+            let sooner = idleMac && wait < settings.shutSimulatorsAfter
+            shut(simulator, at: next.system.timestamp, note: sooner ? "\(why) while no T3 Code thread was working" : why)
         }
+    }
+
+    /// Whether a T3 Code thread is working in any checkout an agent sits in; nil until T3 Code has answered for
+    /// each. With no agent on the Mac, none is.
+    private func agentsWorkingAnywhere(_ next: Snapshot) -> Bool? {
+        let prefix = "work:"
+        let roots = next.workloads.filter { !$0.agentIDs.isEmpty && $0.id.hasPrefix(prefix + "/") }
+            .map { String($0.id.dropFirst(prefix.count)) }
+        guard !roots.isEmpty else { return false }
+        let answers = agentThreads.activities(roots, fresh: 60)
+        if answers.values.contains(.working) { return true }
+        return answers.count == roots.count ? false : nil
     }
 
     private func shut(_ simulator: Cause, at date: Date, note: String) {
