@@ -26,6 +26,7 @@ public final class AppModel {
     /// Set by anything that only draws the menu: nothing is paused, resumed or removed on its own then.
     @ObservationIgnored public var onlyWatches = false
     @ObservationIgnored var relief = Relief()
+    @ObservationIgnored let agentThreads = AgentThreads()
     @ObservationIgnored var lastReliefNotice: Date?
     /// Workloads whose servers are being ended, so they are not ended twice while they shut down.
     @ObservationIgnored var endingServers: Set<String> = []

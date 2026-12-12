@@ -38,7 +38,7 @@ extension AppModel {
             ProcessControl.pause(Array(stragglers))
             paused[hold.id] = frozen + stragglers.sorted()
         }
-        for step in relief.step(next, handsOff: theirs, now: now) {
+        for step in relief.step(next, handsOff: theirs, working: agentsWorking(next), now: now) {
             switch step {
             case .pause(let hold):
                 ProcessControl.pause(hold.pids)
@@ -50,6 +50,17 @@ extension AppModel {
             }
         }
         holds = relief.holds
+    }
+
+    /// The workloads whose T3 Code agent is in the middle of a turn. Only asked while memory is short, since
+    /// asking costs a little, and the first answers are in by the time anything is paused.
+    private func agentsWorking(_ next: Snapshot) -> Set<String> {
+        guard Relief.strained(next.system) else { return [] }
+        let prefix = "work:/"
+        let roots = next.workloads
+            .filter { $0.id.hasPrefix(prefix) && !$0.agentIDs.isEmpty && !next.pausable($0, .tools).isEmpty }
+            .map { String($0.id.dropFirst(prefix.count - 1)) }
+        return Set(agentThreads.working(roots).map { "work:\($0)" })
     }
 
     /// Lets a hold's processes run again and writes the pause into the day's record.
@@ -64,7 +75,8 @@ extension AppModel {
     private func record(_ hold: Relief.Hold, until now: Date, wait: Bool = false) {
         guard recordsHistory, let history else { return }
         let event = HistoryEvent(at: hold.since, kind: .pause, subject: hold.title,
-                                 seconds: now.timeIntervalSince(hold.since), bytes: hold.bytes, note: "memory was short")
+                                 seconds: now.timeIntervalSince(hold.since), bytes: hold.bytes,
+                                 note: hold.agentWorking ? "memory was short and nothing idle was big enough" : "memory was short")
         if wait {
             history.record(event)
         } else {
