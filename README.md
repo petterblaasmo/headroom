@@ -79,7 +79,7 @@ Everything automatic is listed on the Rules page, can be switched off, and is wr
 | Rule | Default | What happens |
 |---|---|---|
 | Make builds take turns | on, 2 at once | An agent's heavy build waits until a slot is free, at most 8 minutes |
-| Pause work when memory runs short | on | The heaviest agent's builds and test browsers are frozen, then resumed when there is room, after 5 minutes at most |
+| Pause work when memory runs short | on | The heaviest builds and test browsers are frozen, then resumed when there is room, after 5 minutes at most. Work no T3 Code agent is waiting on goes first |
 | End servers nobody uses | off | Dev servers with nothing connected for 2 hours are ended |
 | Shut down simulators nobody uses | off | Simulators unused for 4 hours are shut down |
 | Clean up every day | off | Removes what a fresh disk scan marks safe |

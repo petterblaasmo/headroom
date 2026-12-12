@@ -11,13 +11,13 @@ private struct Run {
 
     /// `builds` are (pid, GB) pairs; each is a build in a checkout of its own.
     mutating func pass(_ seconds: TimeInterval, _ pressure: MemoryPressure, builds: [(Int32, Double)],
-                       handsOff: Set<String> = []) -> [Relief.Step] {
+                       handsOff: Set<String> = [], working: Set<String> = []) -> [Relief.Step] {
         var steps: [Relief.Step] = []
         for _ in 0..<Int(seconds / 3) {
             now.addTimeInterval(3)
             let causes = builds.map { build($0.0, memory: UInt64($0.1 * Double(gb))) }
             let snapshot = Snapshot(system: stats(pressure: pressure), causes: causes, findings: [], topProcesses: [])
-            steps += relief.step(snapshot, handsOff: handsOff, now: now)
+            steps += relief.step(snapshot, handsOff: handsOff, working: working, now: now)
         }
         return steps
     }
@@ -133,6 +133,20 @@ private let three: [(Int32, Double)] = [(1, 5), (2, 4), (3, 3)]
         #expect(paused(run.pass(18, .warning, builds: three, handsOff: ["work:build:1"])) == ["work:build:2"])
         var other = Run()
         #expect(other.pass(120, .warning, builds: [(1, 5), (2, 4)], handsOff: ["work:build:1"]).isEmpty)
+    }
+
+    @Test func workNoAgentIsWaitingOnGoesFirst() throws {
+        var run = Run()
+        let steps = run.pass(18, .warning, builds: three, working: ["work:build:1"])
+        #expect(paused(steps) == ["work:build:2"])
+        #expect(try #require(run.relief.holds.first).agentWorking == false)
+    }
+
+    @Test func aWorkingAgentsBuildWaitsWhenNothingIdleIsBigEnough() throws {
+        var run = Run()
+        let builds: [(Int32, Double)] = [(1, 5), (2, 4), (3, 0.5)]
+        #expect(paused(run.pass(18, .warning, builds: builds, working: ["work:build:1", "work:build:2"])) == ["work:build:1"])
+        #expect(try #require(run.relief.holds.first).agentWorking)
     }
 
     @Test func workThatEndedWhileFrozenIsForgotten() {

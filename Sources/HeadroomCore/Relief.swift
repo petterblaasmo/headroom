@@ -32,14 +32,18 @@ public struct Relief: Sendable {
         public var pids: [Int32]
         public var bytes: UInt64
         public var since: Date
+        /// Its agent was in the middle of a turn, likely waiting on what was frozen: nothing idler was big enough.
+        public var agentWorking: Bool
 
-        public init(id: String, title: String, parts: String, pids: [Int32], bytes: UInt64, since: Date) {
+        public init(id: String, title: String, parts: String, pids: [Int32], bytes: UInt64, since: Date,
+                    agentWorking: Bool = false) {
             self.id = id
             self.title = title
             self.parts = parts
             self.pids = pids
             self.bytes = bytes
             self.since = since
+            self.agentWorking = agentWorking
         }
 
         /// "The build and 4 test browsers in shop · main held 6.1 GB. They carry on when there is room."
@@ -91,8 +95,9 @@ public struct Relief: Sendable {
     }
 
     /// Takes one sample and says what to freeze or let go. `handsOff` are workloads a person paused themselves:
-    /// those are theirs to resume.
-    public mutating func step(_ snapshot: Snapshot, handsOff: Set<String> = [], now: Date) -> [Step] {
+    /// those are theirs to resume. `working` are workloads whose agent is in the middle of a turn.
+    public mutating func step(_ snapshot: Snapshot, handsOff: Set<String> = [], working: Set<String> = [],
+                              now: Date) -> [Step] {
         var steps: [Step] = []
         samples.append((now, Self.strained(snapshot.system)))
         samples.removeAll { now.timeIntervalSince($0.at) > tuning.longestCalm + 60 }
@@ -123,7 +128,7 @@ public struct Relief: Sendable {
             steps.append(.resume(hold, .room))
         } else if share(strained: true, over: tuning.triggerAfter, now: now) >= 0.8,
                   lastPause.map({ now.timeIntervalSince($0) >= tuning.nextAfter }) ?? true,
-                  let hold = pick(snapshot, handsOff: handsOff, now: now) {
+                  let hold = pick(snapshot, handsOff: handsOff, working: working, now: now) {
             if let lastEased, now.timeIntervalSince(lastEased) < 90 {
                 relapses = min(relapses + 1, 8)
             } else if lastPause.map({ now.timeIntervalSince($0) > 600 }) ?? true {
@@ -157,20 +162,22 @@ public struct Relief: Sendable {
     }
 
     /// The heaviest work that may be frozen, as long as someone else's keeps running: with one build on the
-    /// Mac there is nobody to make room for.
-    private func pick(_ snapshot: Snapshot, handsOff: Set<String>, now: Date) -> Hold? {
+    /// Mac there is nobody to make room for. Work no agent is waiting on goes first, since freezing a build an
+    /// agent is in the middle of stalls the person's work too.
+    private func pick(_ snapshot: Snapshot, handsOff: Set<String>, working: Set<String>, now: Date) -> Hold? {
         let held = Set(holds.map(\.id))
         let running = snapshot.workloads.filter { workload in
             !held.contains(workload.id) && !handsOff.contains(workload.id) && !snapshot.pausable(workload, .tools).isEmpty
         }
         guard running.count > 1 else { return nil }
-        return running.filter { spared[$0.id] == nil }
+        let candidates = running.filter { spared[$0.id] == nil }
             .map { workload in
                 Hold(id: workload.id, title: workload.title, parts: workload.toolsLine, pids: snapshot.pausable(workload, .tools),
-                     bytes: snapshot.toolBytes(workload), since: now)
+                     bytes: snapshot.toolBytes(workload), since: now, agentWorking: working.contains(workload.id))
             }
             .filter { $0.bytes >= tuning.minimumBytes }
-            .max { ($0.bytes, $0.id) < ($1.bytes, $1.id) }
+        let idle = candidates.filter { !$0.agentWorking }
+        return (idle.isEmpty ? candidates : idle).max { ($0.bytes, $0.id) < ($1.bytes, $1.id) }
     }
 
     /// The share of the last `seconds` that was strained, or calm. Too few samples say nothing: the app has
