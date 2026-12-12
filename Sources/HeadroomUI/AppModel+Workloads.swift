@@ -81,18 +81,25 @@ extension AppModel {
         NSWorkspace.shared.open(url)
     }
 
-    /// Switched on, ends the dev servers nothing has been connected to for the time the rule gives. Only ones
-    /// with no agent beside them, and never a project that is left alone.
+    /// Switched on, ends the dev servers nothing has been connected to for the time the rule gives, with no
+    /// agent beside them, or sooner once T3 Code says every thread in the checkout is settled. Never while a
+    /// thread there is working, and never a project that is left alone.
     func considerServers(_ next: Snapshot, enabled: Bool? = nil, after: TimeInterval? = nil) {
         endingServers = endingServers.filter { next.workload($0) != nil }
         guard actsOnProcesses, enabled ?? settings.endsServers else { return }
-        for workload in next.workloads where workload.isLeftover && !workload.ports.isEmpty
-            && workload.quietFor >= after ?? settings.endServersAfter && !endingServers.contains(workload.id)
-            && !settings.leavesAlone(workload.project) {
+        let prefix = "work:"
+        let roots = next.workloads.filter { !$0.leftoverIDs.isEmpty && $0.id.hasPrefix(prefix + "/") }
+            .map { String($0.id.dropFirst(prefix.count)) }
+        // A server's fate is decided over minutes, so a minute-old answer does.
+        let threads = roots.isEmpty ? [:] : agentThreads.activities(roots, fresh: 60)
+        for workload in next.workloads where !endingServers.contains(workload.id) && !settings.leavesAlone(workload.project) {
+            let activity = workload.id.hasPrefix(prefix) ? threads[String(workload.id.dropFirst(prefix.count))] : nil
+            guard workload.serversMayEnd(after: after ?? settings.endServersAfter, threads: activity) else { continue }
             let pids = next.leftovers(workload)
             guard !pids.isEmpty else { continue }
             endingServers.insert(workload.id)
-            record(ended: workload, in: next, note: "nothing connected for \(Format.minutes(workload.quietFor))")
+            let why = "nothing connected for \(Format.minutes(workload.quietFor))"
+            record(ended: workload, in: next, note: activity == .settled ? "\(why) and its T3 Code thread is settled" : why)
             Task { await ProcessControl.terminate(pids) }
         }
     }

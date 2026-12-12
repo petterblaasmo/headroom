@@ -294,3 +294,21 @@ private func snapshot(_ causes: [Cause]) -> Snapshot {
     settings.autoEndServers = true
     #expect(settings.endsServers)
 }
+
+@Test func serversFollowWhatTheirT3ThreadIsDoing() {
+    // An agent's session still open beside a server nothing has been connected to for 20 minutes.
+    let withAgent = Workload(id: "work:/w", title: "shop", footprint: 0, cpuPercent: 0, agentIDs: ["agent"],
+                             serverIDs: ["server"], ports: [3000], quietFor: 1_200)
+    #expect(!withAgent.serversMayEnd(after: 7_200, threads: nil))
+    #expect(!withAgent.serversMayEnd(after: 7_200, threads: .open))
+    #expect(withAgent.serversMayEnd(after: 7_200, threads: .settled))
+    // No agent and quiet for three hours: the rule's own time, unless a thread is working.
+    let alone = Workload(id: "work:/v", title: "blog", footprint: 0, cpuPercent: 0, serverIDs: ["server"], ports: [4000],
+                         quietFor: 10_800)
+    #expect(alone.serversMayEnd(after: 7_200, threads: .unknown))
+    #expect(!alone.serversMayEnd(after: 7_200, threads: .working))
+    // Settled, but a page was open five minutes ago.
+    var recent = withAgent
+    recent.quietFor = 300
+    #expect(!recent.serversMayEnd(after: 7_200, threads: .settled))
+}
