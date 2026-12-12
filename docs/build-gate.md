@@ -29,6 +29,7 @@ Matched per shell segment, so `cd app && swift build 2>&1 | tail` counts.
 |---|---|
 | A slot is free | The build starts and takes the slot |
 | All slots are taken | The build waits. The menu lists it with a **Run now** button |
+| Several builds wait | A build from a T3 Code thread you started goes before builds from threads agents started; otherwise the oldest goes first |
 | A slot frees up | A waiting build starts, and the agent is told how long it waited and why |
 | The longest wait runs out (default 8 minutes) | The command is refused with the reason, and the agent can run it again |
 | The project is on the "Left alone" list | The build is never held |

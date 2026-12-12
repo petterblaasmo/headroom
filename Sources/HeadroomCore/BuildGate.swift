@@ -73,9 +73,12 @@ public enum BuildGate {
         public var title: String?
         /// Why it is waiting, as the gate last put it.
         public var reason: String?
+        /// It comes from a T3 Code thread a person started, not one an agent started for its own work. Nil when
+        /// T3 Code could not say, or in a state file written by an older version.
+        public var fromPerson: Bool?
 
         public init(id: String = UUID().uuidString, pid: Int32, since: Date = Date(), cwd: String, command: String,
-                    build: String? = nil, title: String? = nil, reason: String? = nil) {
+                    build: String? = nil, title: String? = nil, reason: String? = nil, fromPerson: Bool? = nil) {
             self.id = id
             self.pid = pid
             self.since = since
@@ -84,6 +87,7 @@ public enum BuildGate {
             self.build = build
             self.title = title
             self.reason = reason
+            self.fromPerson = fromPerson
         }
 
         public var name: String { title ?? (cwd as NSString).lastPathComponent }
@@ -102,6 +106,17 @@ public enum BuildGate {
             self.reservations = reservations
             self.waiting = waiting
             self.passes = passes
+        }
+
+        /// Puts a waiting build in line. A build from a thread a person started goes before those of threads
+        /// agents started, since the person is the one waiting on it; otherwise the oldest goes first. The
+        /// longest wait still bounds how long anyone waits.
+        public mutating func enqueue(_ ticket: Ticket) {
+            func before(_ a: Ticket, _ b: Ticket) -> Bool {
+                let first = a.fromPerson == true, second = b.fromPerson == true
+                return first != second ? first : a.since < b.since
+            }
+            waiting.insert(ticket, at: waiting.firstIndex { before(ticket, $0) } ?? waiting.endIndex)
         }
     }
 

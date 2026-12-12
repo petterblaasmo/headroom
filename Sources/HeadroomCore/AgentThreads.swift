@@ -69,6 +69,19 @@ public final class AgentThreads: @unchecked Sendable {
         }
     }
 
+    /// Whether a person started this thread, rather than an agent for work of its own. Nil when T3 Code
+    /// could not say.
+    public static func startedByPerson(_ thread: String) -> Bool? {
+        startedByPerson(thread, run: t3)
+    }
+
+    static func startedByPerson(_ thread: String, run: Run) -> Bool? {
+        guard let output = run(["thread", "show", thread, "--json", "--messages", "0"]),
+              let shown = try? JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any],
+              let record = shown["thread"] as? [String: Any], let creator = record["createdBy"] as? String else { return nil }
+        return creator == "user" && record["parentThreadId"] as? String == nil
+    }
+
     private static func standard(_ path: String) -> String {
         URL(fileURLWithPath: path).standardizedFileURL.path
     }
