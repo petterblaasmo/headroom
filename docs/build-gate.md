@@ -31,7 +31,8 @@ Matched per shell segment, so `cd app && swift build 2>&1 | tail` counts.
 | All slots are taken | The build waits. The menu lists it with a **Run now** button |
 | Several builds wait | A build from a T3 Code thread you started goes before builds from threads agents started; otherwise the oldest goes first |
 | A slot frees up | A waiting build starts, and the agent is told how long it waited and why |
-| The longest wait runs out (default 8 minutes) | The command is refused with the reason, and the agent can run it again |
+| The longest wait runs out (default 8 minutes) and memory keeps up | The build runs, and the agent is told it waited |
+| The longest wait runs out and memory is short | The command is refused with the reason and how many builds were ahead, and the agent can run it again |
 | The project is on the "Left alone" list | The build is never held |
 | Headroom is not installed any more | The hook exits 0 and the build runs |
 

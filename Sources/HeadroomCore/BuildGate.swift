@@ -152,6 +152,12 @@ public enum BuildGate {
         return ahead < free ? .admit : .wait("\(ahead) other build\(ahead == 1 ? " is" : "s are") queued first")
     }
 
+    /// Whether a build whose longest wait has run out may start anyway. The slots stand for memory: when memory
+    /// keeps up, refusing only makes the agent ask again later, so it starts. When memory is short, it is refused.
+    public static func runsAfterLongestWait(_ system: SystemStats) -> Bool {
+        !Relief.strained(system)
+    }
+
     // MARK: Shared state on disk
 
     static var stateFile: URL { HeadroomSettings.directory.appendingPathComponent("gate.json") }

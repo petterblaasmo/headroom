@@ -122,12 +122,14 @@ func gate() async {
     let started = Date()
     var reason = ""
     var passed = false
+    var ahead = 0
     while true {
         let snapshot = await monitor.quickSample()
         guard let verdict = try? BuildGate.withState({ state -> BuildGate.Verdict in
             let verdict = BuildGate.decide(ticket: ticket, state: state, runningBuilds: snapshot.builds,
                                            pressure: snapshot.system.pressure, settings: settings)
             passed = state.passes?.contains(ticket.id) == true
+            ahead = state.waiting.prefix { $0.id != ticket.id }.count
             state.passes?.removeAll { $0 == ticket.id }
             state.waiting.removeAll { $0.id == ticket.id }
             switch verdict {
@@ -162,12 +164,24 @@ func gate() async {
                     .flatMap(AgentThreads.startedByPerson) ?? false
             }
             if waited >= Double(settings.maxWaitSeconds) {
+                if BuildGate.runsAfterLongestWait(snapshot.system) {
+                    _ = try? BuildGate.withState { state in
+                        var reservation = ticket
+                        reservation.since = Date()
+                        state.reservations.append(reservation)
+                    }
+                    recordHold(ticket, started: started, waited: waited, note: "\(why), then run since memory kept up")
+                    hookOutput(["additionalContext": "Headroom held this build for \(Format.duration(waited)) because \(why). "
+                        + "It then ran anyway, since memory was keeping up."])
+                    exit(0)
+                }
+                let place = ahead > 0 ? " \(ahead) other build\(ahead == 1 ? " was" : "s were") queued ahead of it." : ""
                 recordHold(ticket, started: started, waited: waited, note: "\(why), then told to try again")
                 hookOutput([
                     "permissionDecision": "deny",
-                    "permissionDecisionReason": "Headroom's build gate held this build for \(Format.duration(waited)): \(why). "
-                        + "This Mac swaps heavily when more builds run at once. Wait a few minutes and run it again, "
-                        + "or ask the user to raise the limit in Headroom.",
+                    "permissionDecisionReason": "Headroom's build gate held this build for \(Format.duration(waited)): \(why), "
+                        + "and memory is short.\(place) Do work that needs no build first, then run it again, "
+                        + "or ask the user to let it through in Headroom.",
                 ])
                 exit(0)
             }
