@@ -68,7 +68,7 @@ A slowdown starts when, over the last minute, memory pressure was raised for at 
 | Cool | Always | As in Balanced |
 | Fast | Never | Never |
 
-A slowed test may run into a time limit of its own, which is why builds go first. Agents, dev servers and the app in front keep their speed, and so does a build a person started in their main checkout. A process started by a slowed one is born slowed, so whatever is new and not on the list gets its full speed within one sample. On a Mac whose temperature cannot be read, Balanced does nothing.
+A slowed test may run into a time limit of its own, which is why builds go first. Agents, dev servers, any other command something can connect to, and the app in front keep their speed, and so does a build a person started in their main checkout. A process started by a slowed one is born slowed, so whatever is new and not on the list gets its full speed within one sample. When the last one is let go, and when Headroom quits or starts again after a crash, every process of the user's is set to full speed, which changes nothing for those that have it. On a Mac whose temperature cannot be read, Balanced does nothing.
 
 The slowed process ids are kept in `slowed.json` while they are slowed, and the next launch puts back whatever a crash left behind.
 
