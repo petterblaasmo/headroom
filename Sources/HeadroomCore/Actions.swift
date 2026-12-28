@@ -14,6 +14,19 @@ public enum ProcessControl {
         Sys.signal(SIGCONT, pids: pids)
     }
 
+    /// Moves processes to background priority: the efficient end of the processor, at a low clock. What they
+    /// start from then on is slowed with them.
+    @discardableResult
+    public static func slow(_ pids: [Int32]) -> [Int32] {
+        pids.filter { setpriority(PRIO_DARWIN_PROCESS, id_t($0), PRIO_DARWIN_BG) != 0 }
+    }
+
+    /// Undoes `slow`. Does nothing to a process that was not slowed.
+    @discardableResult
+    public static func fullSpeed(_ pids: [Int32]) -> [Int32] {
+        pids.filter { setpriority(PRIO_DARWIN_PROCESS, id_t($0), 0) != 0 }
+    }
+
     /// SIGTERM now, SIGKILL for anything still alive after `grace` seconds.
     public static func terminate(_ pids: [Int32], grace: TimeInterval = 5) async {
         // A stopped process can't handle SIGTERM until it runs again.

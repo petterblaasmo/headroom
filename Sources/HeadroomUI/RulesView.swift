@@ -38,6 +38,14 @@ struct RulesView: View {
                 }
             }
 
+            group("Heat") {
+                rule("When the Mac is hot", model.settings.heat.line) {
+                    Choice(value: Binding { HeatMode.allCases.firstIndex(of: model.settings.heat) ?? 1 }
+                                  set: { model.settings.heatMode = HeatMode.allCases[$0] },
+                           options: Array(HeatMode.allCases.indices)) { HeatMode.allCases[$0].name }
+                }
+            }
+
             group("Memory") {
                 rule("Pause work when memory runs short", "The heaviest agent’s builds and test browsers are frozen, then carry on by themselves.") {
                     LunSwitch(isOn: Binding { model.settings.stepsIn } set: { model.settings.autoRelief = $0 })
@@ -109,7 +117,17 @@ struct RulesView: View {
     }
 }
 
-/// The projects Headroom never holds or pauses.
+extension HeatMode {
+    var line: String {
+        switch self {
+        case .cool: "Agents always compile gently. Coolest, and builds take two to four times as long."
+        case .balanced: "Agents’ builds are slowed until it has cooled, for five minutes at most."
+        case .fast: "Nothing is slowed to keep it cool."
+        }
+    }
+}
+
+/// The projects Headroom never holds, slows or pauses.
 private struct LeftAlone: View {
     @Bindable var model: AppModel
     @Environment(\.isSnapshotRender) private var rendering

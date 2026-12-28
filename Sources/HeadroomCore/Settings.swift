@@ -30,6 +30,9 @@ public struct HeadroomSettings: Codable, Sendable, Equatable {
     /// How long a simulator must have gone unused before that, in seconds. Nil means four hours.
     public var shutSimulatorsAfterSeconds: Int?
 
+    /// How a cool Mac is weighed against quick builds. Nil means balanced.
+    public var heatMode: HeatMode?
+
     public init() {}
 
     public static var directory: URL {
@@ -52,6 +55,7 @@ public struct HeadroomSettings: Codable, Sendable, Equatable {
         try encoder.encode(self).write(to: Self.file, options: .atomic)
     }
 
+    public var heat: HeatMode { heatMode ?? .balanced }
     public var stepsIn: Bool { autoRelief ?? true }
     public var cleansUp: Bool { autoClean ?? false }
     public var endsServers: Bool { autoEndServers ?? false }

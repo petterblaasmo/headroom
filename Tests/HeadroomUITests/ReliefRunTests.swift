@@ -159,3 +159,51 @@ private func stats(_ pressure: MemoryPressure, at timestamp: Date) -> SystemStat
     try await Task.sleep(for: .milliseconds(100))
     #expect(asked.all == ["LEFT"])
 }
+
+/// The whole way from a hot sample to a compiler at background priority and back, on a process the test starts.
+@MainActor
+@Test func slowsABuildWhileHotAndGivesItItsSpeedBack() async throws {
+    let compiler = try sleeper()
+    defer { compiler.terminate() }
+    let pid = compiler.processIdentifier
+    let model = AppModel()
+    model.recordsHistory = false
+    var now = Date(timeIntervalSince1970: 1_800_000_000)
+    func sample(_ celsius: Double, _ mode: HeatMode) {
+        now.addTimeInterval(3)
+        var system = stats(.normal, at: now)
+        system.temperature = celsius
+        var cause = build(pid, memory: gb)
+        cause.watts = 9
+        cause.compilingPIDs = [pid]
+        model.considerCooling(Snapshot(system: system, causes: [cause], findings: [], topProcesses: []), mode: mode)
+    }
+    for _ in 0..<12 { sample(95, .balanced) }
+    #expect(model.slowed.isEmpty) // Not the installed app.
+
+    model.actsInTests = true
+    for _ in 0..<12 { sample(95, .balanced) }
+    #expect(model.slowed.map(\.id) == ["work:build:\(pid)"])
+    #expect(priority(pid) == 4)
+    for _ in 0..<30 { sample(60, .balanced) }
+    #expect(model.slowed.isEmpty)
+    #expect(priority(pid) > 4)
+
+    sample(60, .cool)
+    #expect(priority(pid) == 4)
+    sample(60, .fast)
+    #expect(priority(pid) > 4)
+}
+
+/// The scheduler's priority as `ps` shows it: 4 in the background, 31 for an ordinary process.
+private func priority(_ pid: Int32) -> Int {
+    let ps = Process()
+    let pipe = Pipe()
+    ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+    ps.arguments = ["-o", "pri=", "-p", "\(pid)"]
+    ps.standardOutput = pipe
+    guard (try? ps.run()) != nil else { return -1 }
+    ps.waitUntilExit()
+    let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    return Int(text.trimmingCharacters(in: CharacterSet(charactersIn: "T \n"))) ?? -1
+}

@@ -23,6 +23,17 @@ public final class AppModel {
     // Stepping in by itself; the logic is in AppModel+Relief.swift.
     /// The workloads Headroom froze on its own to make room.
     public internal(set) var holds: [Relief.Hold] = []
+    // Keeping cool; the logic is in AppModel+Cooling.swift.
+    /// The workloads whose compilers run gently right now.
+    public internal(set) var slowed: [Cooling.Slowed] = []
+    @ObservationIgnored var cooling = Cooling()
+    @ObservationIgnored var coolingMode: HeatMode?
+    /// Every process slowed and not yet put back, by workload.
+    @ObservationIgnored var slowedPIDs: [String: Set<Int32>] = [:] {
+        didSet {
+            if isBundled, slowedPIDs != oldValue { PausedLedger.write(slowedPIDs.values.flatMap { $0 }, to: PausedLedger.slowedFile) }
+        }
+    }
     /// Set by anything that only draws the menu: nothing is paused, resumed or removed on its own then.
     @ObservationIgnored public var onlyWatches = false
     @ObservationIgnored var relief = Relief()
@@ -160,7 +171,10 @@ public final class AppModel {
     public func start(interval: Duration = .seconds(3)) {
         guard loop == nil else { return }
         // Whatever an earlier run left frozen when it crashed or was killed runs again.
-        if isBundled { PausedLedger.recover() }
+        if isBundled {
+            PausedLedger.recover()
+            PausedLedger.recover(from: PausedLedger.slowedFile) { ProcessControl.fullSpeed($0) }
+        }
         startNotifications()
         noteUpdate()
         refreshMoments()
@@ -192,6 +206,7 @@ public final class AppModel {
         paused = paused.filter { _, pids in pids.contains(where: ProcessControl.isAlive) }
         pausedSince = pausedSince.filter { paused[$0.key] != nil }
         considerRelief(next)
+        considerCooling(next)
         considerServers(next)
         considerSimulators(next)
         if let diagnosis {
@@ -277,6 +292,7 @@ public final class AppModel {
         if alone {
             // What it is holding of that project right now goes free with the rule.
             for hold in relief.holds where HeadroomSettings.project(in: hold.title) == project { letGo(hold.id) }
+            for one in cooling.slowed where HeadroomSettings.project(in: one.title) == project { fullSpeed(one.id) }
             show(toast: "Leaving \(project) alone")
         }
     }

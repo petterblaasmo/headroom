@@ -44,6 +44,18 @@ public enum Known {
         return agents.contains(script) ? script : nil
     }
 
+    /// A build driver that compiles and nothing else. `swift test`, `cargo test`, `xcodebuild test` and `swift run`
+    /// go on to run something with time limits, or that a person looks at.
+    static func onlyCompiles(_ process: ProcessSample) -> Bool {
+        let words = Set(process.args?.dropFirst() ?? [])
+        switch process.execName {
+        case "swift-build": return true
+        case "cargo": return !words.isDisjoint(with: ["build", "check", "clippy", "b", "c"])
+        case "xcodebuild": return process.args != nil && words.isDisjoint(with: ["test", "test-without-building"])
+        default: return compilers.contains(process.execName) || isJSBuild(process)
+        }
+    }
+
     static func isBuildDriver(_ process: ProcessSample) -> Bool {
         buildDrivers.contains(process.execName) || isJSBuild(process)
     }
@@ -217,7 +229,9 @@ public enum Attribution {
                 parts: group.members.sorted { ($0.footprint, $0.pid) > ($1.footprint, $1.pid) }.prefix(6).map {
                     ProcessPart(pid: $0.pid, name: $0.displayName, footprint: $0.footprint, cpuPercent: $0.cpuPercent)
                 },
-                watts: group.members.reduce(0) { $0 + $1.watts }
+                watts: group.members.reduce(0) { $0 + $1.watts },
+                compilingPIDs: group.kind != .build ? []
+                    : group.members.filter { Known.onlyCompiles(group.anchor) || Known.compilers.contains($0.execName) }.map(\.pid).sorted()
             )
         }
         .sorted { ($0.footprint, $0.cpuPercent) > ($1.footprint, $1.cpuPercent) }

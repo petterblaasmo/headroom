@@ -56,6 +56,20 @@ A slowdown starts when, over the last minute, memory pressure was raised for at 
 - **Dev server:** Headroom reads the TCP ports its processes listen on and the connections open to them. A browser tab holds a connection for as long as the page is open. Ten minutes with nothing connected and under 5 % of a core makes it idle. Where no port can be seen, it takes an hour.
 - **Simulator:** in use while the apps installed in it use at least 1 % of a core together. An app that is merely left open does not count. Ten minutes without that makes it unused.
 
+## Keeping cool
+
+`Cooling` moves agents' compilers to background priority (`PRIO_DARWIN_BG`), where the same work takes a fraction of the power and two to four times as long. Gentler settings change nothing on a process that already runs. Nothing is stopped.
+
+| Mode | When compilers are slowed |
+|---|---|
+| Balanced (default) | At 80 °C averaged over 30 s: the hungriest checkout first, another every 24 s while it stays hot. Back to full speed, one at a time, after a minute at 70 °C or less; that minute doubles, up to eight, when the heat comes straight back. Five minutes at most, since an agent gives a command only so long |
+| Cool | Always |
+| Fast | Never |
+
+Test runs keep their speed, because they fail on time limits of their own; only the compilers in them are slowed. So does a build a person started in their main checkout. On a Mac whose temperature cannot be read, Balanced does nothing.
+
+The slowed process ids are kept in `slowed.json` while they are slowed, and the next launch puts back whatever a crash left behind.
+
 ## Making room
 
 When memory stays short for 18 seconds while agents work, `Relief` freezes the builds and test browsers of the heaviest one with `SIGSTOP`. The agent itself keeps running and waits for its command. After 30 seconds of calm the work is resumed, one workload at a time; if that brings the strain back, the calm it asks for next time doubles, up to four minutes. Nothing stays frozen longer than five minutes, and work holding less than 1 GB is not worth freezing.

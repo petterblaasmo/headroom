@@ -256,6 +256,7 @@ struct ActivityView: View {
         switch kind {
         case .hold: "hourglass"
         case .pause: "pause.fill"
+        case .slow: "tortoise"
         case .freed: "trash"
         case .ended: "xmark"
         case .shutDown: "power"
