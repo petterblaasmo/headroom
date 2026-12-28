@@ -53,8 +53,16 @@ public struct SystemStats: Codable, Sendable {
     public var uptime: TimeInterval
     public var diskFree: UInt64
     public var diskTotal: UInt64
+    /// What the sensors say; nil where the Mac has no such sensor, or nobody asked it.
+    /// Watts the whole Mac draws right now, without what charges the battery.
+    public var watts: Double?
+    /// The hottest sensor on the chip, in °C.
+    public var temperature: Double?
+    /// The fastest fan, as a share of its top speed.
+    public var fan: Double?
 
-    public init(timestamp: Date, cores: Int, physicalMemory: UInt64, usedMemory: UInt64, appMemory: UInt64, wiredMemory: UInt64, compressedMemory: UInt64, cachedFiles: UInt64, freeMemoryPercent: Int, pressure: MemoryPressure, swapUsed: UInt64, swapTotal: UInt64, swapInPerSec: Double, swapOutPerSec: Double, cpuUser: Double, cpuSystem: Double, loadAverage: Double, diskReadPerSec: Double, diskWritePerSec: Double, diskWrittenSinceBoot: UInt64, uptime: TimeInterval, diskFree: UInt64, diskTotal: UInt64) {
+    public init(timestamp: Date, cores: Int, physicalMemory: UInt64, usedMemory: UInt64, appMemory: UInt64, wiredMemory: UInt64, compressedMemory: UInt64, cachedFiles: UInt64, freeMemoryPercent: Int, pressure: MemoryPressure, swapUsed: UInt64, swapTotal: UInt64, swapInPerSec: Double, swapOutPerSec: Double, cpuUser: Double, cpuSystem: Double, loadAverage: Double, diskReadPerSec: Double, diskWritePerSec: Double, diskWrittenSinceBoot: UInt64, uptime: TimeInterval, diskFree: UInt64, diskTotal: UInt64,
+                watts: Double? = nil, temperature: Double? = nil, fan: Double? = nil) {
         self.timestamp = timestamp
         self.cores = cores
         self.physicalMemory = physicalMemory
@@ -78,6 +86,9 @@ public struct SystemStats: Codable, Sendable {
         self.uptime = uptime
         self.diskFree = diskFree
         self.diskTotal = diskTotal
+        self.watts = watts
+        self.temperature = temperature
+        self.fan = fan
     }
 
     public var swapPerSec: Double { swapInPerSec + swapOutPerSec }
@@ -103,12 +114,14 @@ public struct ProcessSample: Codable, Sendable, Identifiable, Hashable {
     public var cpuTime: TimeInterval
     public var age: TimeInterval
     public var diskWritePerSec: Double
+    /// Watts its share of the processor drew. Nothing for processes of other users, which macOS keeps to itself.
+    public var watts: Double
 
     public var id: Int32 { pid }
 
     public init(pid: Int32, ppid: Int32, uid: UInt32 = 501, execName: String, path: String = "", responsiblePID: Int32? = nil,
                 args: [String]? = nil, cwd: String? = nil, footprint: UInt64 = 0, cpuPercent: Double = 0,
-                cpuTime: TimeInterval = 0, age: TimeInterval = 0, diskWritePerSec: Double = 0) {
+                cpuTime: TimeInterval = 0, age: TimeInterval = 0, diskWritePerSec: Double = 0, watts: Double = 0) {
         self.pid = pid
         self.ppid = ppid
         self.uid = uid
@@ -122,6 +135,7 @@ public struct ProcessSample: Codable, Sendable, Identifiable, Hashable {
         self.cpuTime = cpuTime
         self.age = age
         self.diskWritePerSec = diskWritePerSec
+        self.watts = watts
     }
 
     public var displayName: String {
@@ -192,11 +206,14 @@ public struct Cause: Codable, Sendable, Identifiable, Hashable {
     public var parts: [ProcessPart]
     /// For a simulator: seconds since an app in it last did anything, for as long as this monitor has watched.
     public var quietFor: TimeInterval
+    /// Watts its processes drew on the processor together.
+    public var watts: Double
 
     public init(id: String, kind: CauseKind, title: String, detail: String, anchorPID: Int32, pids: [Int32], repo: RepoInfo?, agentName: String?, appPath: String?, footprint: UInt64, cpuPercent: Double, diskWritePerSec: Double,
                 agentPID: Int32? = nil, directory: String? = nil, taskPIDs: [Int32] = [], ports: [Int] = [], clients: Int = 0, age: TimeInterval = 0, quietFor: TimeInterval = 0,
-                parts: [ProcessPart] = []) {
+                parts: [ProcessPart] = [], watts: Double = 0) {
         self.parts = parts
+        self.watts = watts
         self.quietFor = quietFor
         self.agentPID = agentPID
         self.directory = directory

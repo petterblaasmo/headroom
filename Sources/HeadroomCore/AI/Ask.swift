@@ -43,7 +43,8 @@ public enum AskPrompt {
     - "Last hour": one line per minute.
     - "Earlier": one line per hour for up to 14 days, with peaks and the causes seen most.
     - "Now": the current snapshot as JSON. "Disk scan": what Headroom found could be removed.
-    Times are local. mem is % of RAM in use, swap is GB used and MB/s moved, cpu is user/kernel %, free is GB of disk.
+    Times are local. mem is % of RAM in use, swap is GB used and MB/s moved, cpu is user/kernel %, free is GB of disk, \
+    heat is watts drawn by the whole Mac / hottest sensor in °C / fans in % of top speed. hot names who drew the watts.
 
     How to answer:
     - Answer the question in the first sentence, with times and numbers from the data. If the data doesn't cover \
@@ -108,14 +109,23 @@ public enum AskPrompt {
         for row in rows {
             var line = "\(stamp(row.minute, timeZone, "HH:mm")) mem \(number(row.memoryUsed * 100)) swap \(number(row.swapUsedGB))/\(number(row.swapMBps)) "
                 + "cpu \(number(row.cpuUser * 100))/\(number(row.cpuKernel * 100)) io \(number(row.diskIOMBps)) free \(number(row.diskFreeGB)) builds \(row.builds)"
+            if let heat = heat([row]) { line += " heat \(heat)" }
             if row.findings != lastFindings { line += " | findings: " + (row.findings.isEmpty ? "none" : row.findings.joined(separator: "; ")) }
             let names = row.top.map { $0.split(separator: ":").first.map(String.init) ?? $0 }
             if names != lastTop { line += " | top: " + row.top.joined(separator: "; ") }
+            if !row.heat.isEmpty { line += " | hot: " + row.heat.joined(separator: "; ") }
             lastFindings = row.findings
             lastTop = names
             lines.append(line)
         }
         return lines
+    }
+
+    /// "61/93/65", averaged, with a dash for what was not measured. Nil when nothing was.
+    static func heat(_ rows: [MinuteRow]) -> String? {
+        let figures = [rows.compactMap(\.watts), rows.compactMap(\.temperature), rows.compactMap(\.fan).map { $0 * 100 }]
+        guard figures.contains(where: { !$0.isEmpty }) else { return nil }
+        return figures.map { $0.isEmpty ? "-" : String(format: "%.0f", $0.reduce(0, +) / Double($0.count)) }.joined(separator: "/")
     }
 
     static func hourly(_ rows: [MinuteRow], _ timeZone: TimeZone) -> [String] {
@@ -137,6 +147,7 @@ public enum AskPrompt {
             line += " cpu \(number(group.map(\.cpuUser).reduce(0, +) / Double(group.count) * 100))"
             line += "/\(number(group.map(\.cpuKernel).reduce(0, +) / Double(group.count) * 100))"
             line += " free min \(number(group.map(\.diskFreeGB).min() ?? 0)) builds max \(group.map(\.builds).max() ?? 0)"
+            if let heat = heat(group) { line += " heat \(heat)" }
             let findings = group.flatMap(\.findings)
             if !findings.isEmpty { line += " | findings: " + most(findings, 3) }
             if !causes.isEmpty { line += " | top: " + most(causes, 3) }

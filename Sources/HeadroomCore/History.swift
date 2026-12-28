@@ -19,9 +19,16 @@ public struct MinuteRow: Codable, Sendable, Equatable {
     public var findings: [String]
     /// The biggest causes at that sample, e.g. "Swift build · my-app · feat/x: 5.5 GB, 420% CPU".
     public var top: [String]
+    /// Averages of what the sensors said; nil where there are none, and in rows from before they were read.
+    public var watts: Double?
+    public var temperature: Double?
+    public var fan: Double?
+    /// Who drew the most power over the minute, e.g. "my-app · feat/x: 12 W".
+    public var heat: [String]
 
     public init(minute: Date, memoryUsed: Double, swapUsedGB: Double, swapMBps: Double, cpuUser: Double, cpuKernel: Double,
-                diskFreeGB: Double, diskIOMBps: Double, pressure: Int, builds: Int, findings: [String], top: [String]) {
+                diskFreeGB: Double, diskIOMBps: Double, pressure: Int, builds: Int, findings: [String], top: [String],
+                watts: Double? = nil, temperature: Double? = nil, fan: Double? = nil, heat: [String] = []) {
         self.minute = minute
         self.memoryUsed = memoryUsed
         self.swapUsedGB = swapUsedGB
@@ -34,6 +41,10 @@ public struct MinuteRow: Codable, Sendable, Equatable {
         self.builds = builds
         self.findings = findings
         self.top = top
+        self.watts = watts
+        self.temperature = temperature
+        self.fan = fan
+        self.heat = heat
     }
 
     /// Condenses one minute of snapshots: averages for rates, peaks for pressure, and the causes and findings
@@ -44,6 +55,10 @@ public struct MinuteRow: Codable, Sendable, Equatable {
         let mb = 1_048_576.0
         let systems = snapshots.map(\.system)
         func average(_ value: (SystemStats) -> Double) -> Double { systems.map(value).reduce(0, +) / Double(systems.count) }
+        func known(_ value: (SystemStats) -> Double?) -> Double? {
+            let values = systems.compactMap(value)
+            return values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
+        }
         let worst = snapshots.max { $0.system.memoryUsedFraction < $1.system.memoryUsedFraction } ?? snapshots[snapshots.count - 1]
         let last = systems[systems.count - 1]
         self.init(
@@ -61,7 +76,19 @@ public struct MinuteRow: Codable, Sendable, Equatable {
             top: worst.causes.prefix(3).map {
                 let detail = $0.detail.isEmpty ? "" : " · \($0.detail)"
                 return "\($0.title)\(detail): \(Format.bytes($0.footprint)), \(Format.cpu($0.cpuPercent)) CPU"
-            })
+            },
+            watts: known(\.watts), temperature: known(\.temperature), fan: known(\.fan),
+            heat: Self.hottest(snapshots).map { "\($0.title): \(Format.watts($0.watts))" })
+    }
+
+    /// Who drew the most over all the samples, averaged. A build comes and goes within a minute, so one sample
+    /// says little. Anything under a watt is left out.
+    static func hottest(_ snapshots: [Snapshot], limit: Int = 4) -> [HeatSource] {
+        var sums: [String: HeatSource] = [:]
+        for source in snapshots.flatMap({ $0.heatSources() }) {
+            sums[source.id, default: HeatSource(id: source.id, title: source.title, watts: 0)].watts += source.watts / Double(snapshots.count)
+        }
+        return Array(sums.values.filter { $0.watts >= 1 }.sorted { ($0.watts, $0.id) > ($1.watts, $1.id) }.prefix(limit))
     }
 }
 
@@ -209,6 +236,9 @@ public final class History: @unchecked Sendable {
         """)
         // Added later; on a table that has it already this fails and changes nothing.
         execute("ALTER TABLE events ADD COLUMN note TEXT")
+        for column in ["watts REAL", "temperature REAL", "fan REAL", "heat TEXT"] {
+            execute("ALTER TABLE minutes ADD COLUMN \(column)")
+        }
     }
 
     deinit { sqlite3_close(db) }
@@ -223,7 +253,8 @@ public final class History: @unchecked Sendable {
             var statement: OpaquePointer?
             let sql = """
             INSERT OR REPLACE INTO minutes (minute, memory_used, swap_used_gb, swap_mbps, cpu_user, cpu_kernel,
-                disk_free_gb, disk_io_mbps, pressure, builds, findings, top) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+                disk_free_gb, disk_io_mbps, pressure, builds, findings, top, watts, temperature, fan, heat)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """
             guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return }
             defer { sqlite3_finalize(statement) }
@@ -236,6 +267,10 @@ public final class History: @unchecked Sendable {
             sqlite3_bind_int(statement, 10, Int32(row.builds))
             bindJSON(statement, 11, row.findings)
             bindJSON(statement, 12, row.top)
+            for (index, value) in [row.watts, row.temperature, row.fan].enumerated() {
+                if let value { sqlite3_bind_double(statement, Int32(index + 13), value) }
+            }
+            bindJSON(statement, 16, row.heat)
             sqlite3_step(statement)
         }
     }
@@ -249,7 +284,9 @@ public final class History: @unchecked Sendable {
     public func rows(since: Date, until: Date = .distantFuture) -> [MinuteRow] {
         lock.withLock {
             var statement: OpaquePointer?
-            let sql = "SELECT * FROM minutes WHERE minute >= ? AND minute < ? ORDER BY minute"
+            let columns = "minute, memory_used, swap_used_gb, swap_mbps, cpu_user, cpu_kernel, disk_free_gb, disk_io_mbps, "
+                + "pressure, builds, findings, top, watts, temperature, fan, heat"
+            let sql = "SELECT \(columns) FROM minutes WHERE minute >= ? AND minute < ? ORDER BY minute"
             guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return [] }
             defer { sqlite3_finalize(statement) }
             sqlite3_bind_int64(statement, 1, Int64(since.timeIntervalSince1970))
@@ -257,6 +294,9 @@ public final class History: @unchecked Sendable {
             var rows: [MinuteRow] = []
             while sqlite3_step(statement) == SQLITE_ROW {
                 func double(_ column: Int32) -> Double { sqlite3_column_double(statement, column) }
+                func known(_ column: Int32) -> Double? {
+                    sqlite3_column_type(statement, column) == SQLITE_NULL ? nil : double(column)
+                }
                 func strings(_ column: Int32) -> [String] {
                     guard let text = sqlite3_column_text(statement, column) else { return [] }
                     return (try? Self.decoder.decode([String].self, from: Data(String(cString: text).utf8))) ?? []
@@ -266,7 +306,8 @@ public final class History: @unchecked Sendable {
                     memoryUsed: double(1), swapUsedGB: double(2), swapMBps: double(3), cpuUser: double(4),
                     cpuKernel: double(5), diskFreeGB: double(6), diskIOMBps: double(7),
                     pressure: Int(sqlite3_column_int(statement, 8)), builds: Int(sqlite3_column_int(statement, 9)),
-                    findings: strings(10), top: strings(11)))
+                    findings: strings(10), top: strings(11),
+                    watts: known(12), temperature: known(13), fan: known(14), heat: strings(15)))
             }
             return rows
         }

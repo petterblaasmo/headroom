@@ -62,10 +62,11 @@ public enum DiagnosisPrompt {
             var pressure: String
             var cpuUserPercent, cpuKernelPercent, loadAverage: Double
             var diskFreeGB, diskIOMBps, ssdWrittenGBPerDay, uptimeHours: Double
+            var watts, hottestCelsius, fanPercent: Double?
         }
         struct CauseInfo: Encodable {
             var id, kind, title, detail: String
-            var memoryGB, cpuPercent: Double
+            var memoryGB, cpuPercent, watts: Double
             var processes: Int
             var project, branch, agent: String?
             var paused: Bool
@@ -101,14 +102,16 @@ public enum DiagnosisPrompt {
                        cpuKernelPercent: round(s.cpuSystem * 100, 1), loadAverage: round(s.loadAverage),
                        diskFreeGB: round(Double(s.diskFree) / gb, 1),
                        diskIOMBps: round((s.diskReadPerSec + s.diskWritePerSec) / mb, 1),
-                       ssdWrittenGBPerDay: round(s.writtenPerDay / gb, 1), uptimeHours: round(s.uptime / 3_600)),
+                       ssdWrittenGBPerDay: round(s.writtenPerDay / gb, 1), uptimeHours: round(s.uptime / 3_600),
+                       watts: s.watts.map { round($0) }, hottestCelsius: s.temperature.map { round($0, 1) },
+                       fanPercent: s.fan.map { round($0 * 100, 1) }),
             trend: trend,
             findings: snapshot.findings.map {
                 .init(id: $0.id, severity: $0.severity.label.lowercased(), title: $0.title, detail: $0.detail, causeIDs: $0.causeIDs)
             },
             causes: snapshot.causes.prefix(12).map {
                 .init(id: $0.id, kind: $0.kind.rawValue, title: $0.title, detail: $0.detail,
-                      memoryGB: round(Double($0.footprint) / gb, 100), cpuPercent: round($0.cpuPercent, 1),
+                      memoryGB: round(Double($0.footprint) / gb, 100), cpuPercent: round($0.cpuPercent, 1), watts: round($0.watts),
                       processes: $0.processCount, project: $0.repo?.project, branch: $0.repo?.branch,
                       agent: $0.agentName, paused: paused.contains($0.id))
             },

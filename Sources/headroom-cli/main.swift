@@ -32,6 +32,7 @@ func statusText(_ snapshot: Snapshot) -> String {
     print("CPU     \(Format.percent(s.cpuUser)) user · \(Format.percent(s.cpuSystem)) kernel · load \(String(format: "%.0f", s.loadAverage)) on \(s.cores) cores")
     print("Disk    \(Format.bytes(s.diskFree)) free of \(Format.bytes(s.diskTotal)) · I/O \(Format.rate(s.diskReadPerSec + s.diskWritePerSec)) · "
         + "\(Format.bytes(UInt64(s.writtenPerDay)))/day written since boot")
+    if let heat = s.heatLine { print("Heat    \(heat)") }
     if !snapshot.findings.isEmpty {
         print("\nFindings")
         for finding in snapshot.findings {
@@ -45,6 +46,14 @@ func statusText(_ snapshot: Snapshot) -> String {
         let cpu = Format.cpu(cause.cpuPercent).padding(toLength: 6, withPad: " ", startingAt: 0)
         let detail = cause.detail.isEmpty ? "" : " · \(cause.detail)"
         print("  \(memory) \(cpu) \(cause.title)\(detail)")
+    }
+    let hot = snapshot.heatSources().filter { $0.watts >= 0.5 }.prefix(6)
+    if !hot.isEmpty {
+        print("\nMaking the heat")
+        for source in hot { print("  \(Format.watts(source.watts).padding(toLength: 8, withPad: " ", startingAt: 0)) \(source.title)") }
+        if let rest = snapshot.unnamedWatts {
+            print("  \(Format.watts(rest).padding(toLength: 8, withPad: " ", startingAt: 0)) macOS, the screen and the rest")
+        }
     }
     let settings = HeadroomSettings.load()
     if settings.gateEnabled {
