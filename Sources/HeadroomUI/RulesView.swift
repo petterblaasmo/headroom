@@ -177,7 +177,7 @@ private struct LeftAlone: View {
                 }
             }
             if exempt.isEmpty {
-                Text("No project yet. Headroom never holds or pauses the work of a project listed here.")
+                Text("No project yet. Headroom never holds, slows or pauses the work of a project listed here.")
                     .font(Lun.callout)
                     .foregroundStyle(Lun.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -185,7 +185,7 @@ private struct LeftAlone: View {
             } else {
                 RowGroup(data: exempt) { project in
                     HStack(spacing: Lun.space3) {
-                        RowText(title: project.id, line: "Never held in line, never paused")
+                        RowText(title: project.id, line: "Never held, slowed or paused")
                         Spacer(minLength: 0)
                         Button("Remove") { model.leaveAlone(project.id, false) }
                             .buttonStyle(LunButtonStyle(small: true))

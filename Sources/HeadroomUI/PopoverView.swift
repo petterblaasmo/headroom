@@ -248,10 +248,10 @@ struct ActivityView: View {
                             .font(Lun.subheadline)
                             .foregroundStyle(Lun.muted)
                     } else {
-                        Button("Never do this to \(project)") { model.leaveAlone(project) }
+                        Button("Leave \(project) alone") { model.leaveAlone(project) }
                             .buttonStyle(LunLinkStyle())
                             .font(Lun.subheadline)
-                            .help("Headroom Will Never Hold or Pause This Project’s Work")
+                            .help("Headroom Will Never Hold, Slow or Pause This Project’s Work. Undo It in Settings")
                     }
                 }
             }

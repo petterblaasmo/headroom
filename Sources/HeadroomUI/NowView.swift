@@ -38,9 +38,7 @@ struct StatusHead: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 Spacer(minLength: Lun.space2)
-                if model.slowSince != nil {
-                    ClaudeControl(model: model)
-                } else if let figures {
+                if let figures {
                     Text(figures)
                         .font(Lun.callout)
                         .foregroundStyle(Lun.muted)
@@ -56,15 +54,14 @@ struct StatusHead: View {
                 .monospacedDigit()
                 .fixedSize(horizontal: false, vertical: true)
             if model.slowSince != nil {
-                if !actions.isEmpty {
-                    Flow {
-                        ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
-                            Button(action.label) { model.perform(action) }
-                                .buttonStyle(LunButtonStyle(small: true))
-                        }
+                Flow {
+                    ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
+                        Button(action.label) { model.perform(action) }
+                            .buttonStyle(LunButtonStyle(small: true))
                     }
-                    .padding(.top, Lun.space1)
+                    ClaudeControl(model: model)
                 }
+                .padding(.top, Lun.space1)
                 if let error = model.diagnosisError {
                     Text(error)
                         .font(Lun.callout)
@@ -85,9 +82,11 @@ struct StatusHead: View {
         default: return "Paused \(model.holds.count) agents’ work"
         }
         if model.slowSince != nil { return "Short of memory" }
-        if !model.slowed.isEmpty, model.isHot { return "Cooling down" }
-        if model.hotSince != nil { return "Running hot" }
-        return snapshot.system.temperature == nil ? "Keeping up" : "Cool"
+        guard let celsius = snapshot.system.temperature else { return "Keeping up" }
+        if model.hotSince != nil, celsius >= HeatDay.hotAt { return "Running hot" }
+        // Only once it is on its way down, not from the moment something is slowed.
+        if model.isHot { return "Cooling down" }
+        return celsius >= 65 ? "Warm" : "Cool"
     }
 
     private var line: String {
@@ -105,7 +104,10 @@ struct StatusHead: View {
             return model.settings.heat == .cool ? "\(whose) gently, and take longer." : "\(whose) gently until it has cooled."
         }
         if model.hotSince != nil {
-            return model.settings.heat == .fast ? "Nothing is slowed while it is set to Fast." : "There is no agent’s build to slow right now."
+            if model.settings.heat == .fast { return "Nothing is slowed while it is set to Fast." }
+            // Slowed for as long as an agent waits, or let through by a person.
+            let building = snapshot.workloads.contains { !snapshot.compiling($0).isEmpty }
+            return building ? "The builds left are finishing at full speed." : "No agent’s build is behind it."
         }
         return "Nothing for you to do."
     }
@@ -121,7 +123,8 @@ struct StatusHead: View {
     private var actions: [SuggestedAction] {
         let all = model.diagnosis != nil ? model.diagnosisActions : warnings.flatMap(\.actions)
         return Array(all.filter { action in
-            action.kind != .pause || !(action.causeID.map(model.isPaused(causeID:)) ?? false)
+            // A stuck process has a row of its own, which says what it is before it is ended.
+            action.kind != .killProcess && (action.kind != .pause || !(action.causeID.map(model.isPaused(causeID:)) ?? false))
         }.prefix(2))
     }
 }
@@ -257,7 +260,8 @@ struct HeatList: View {
             (workload.buildIDs + workload.checkIDs).compactMap { snapshot.cause($0)?.title }.first ?? workload.summary()
         }
         let what = work ?? snapshot.cause(source.id).map { $0.kind == .app ? "App" : $0.detail } ?? "Just finished"
-        return slowed ? "\(what), slowed" : what
+        if slowed { return "\(what), slowed" }
+        return snapshot.workload(source.id).map(model.isFinishing) ?? false ? "\(what), finishing at full speed" : what
     }
 
     private func show(_ id: String) {
@@ -292,7 +296,8 @@ struct MemoryList: View {
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
                 if index > 0 { Hairline().padding(.horizontal, Lun.space4) }
                 let workload = snapshot.workload(item.id)
-                ListRow(title: item.title, line: workload.map { $0.summary(pausedFor: model.pausedFor($0)) } ?? item.line,
+                let line = workload.map { $0.summary(pausedFor: model.pausedFor($0)) } ?? item.line
+                ListRow(title: item.title, line: model.slowed.contains { $0.id == item.id } ? "\(line), slowed" : line,
                         value: Format.bytes(item.footprint)) {
                     model.runningSort = .memory
                     model.runningFilter = .all
@@ -456,7 +461,10 @@ struct Tidy: View {
                            help: "See What Would Go Before Anything Is Removed") { model.page = .disk }
             }
             guard finding.id.hasPrefix("runaway-"), let action = finding.actions.first else { return nil }
-            return Row(id: finding.id, title: finding.title, line: finding.detail, value: "", label: "End it", help: action.label) { model.perform(action) }
+            // "A web page in Mail is stuck at 157% CPU" is too long for a row's first line.
+            let parts = finding.title.components(separatedBy: " at ")
+            return Row(id: finding.id, title: parts[0], line: parts.count > 1 ? "At \(parts[1]), for a long time" : finding.detail, value: "",
+                       label: "End it", help: finding.detail) { model.perform(action) }
         }
     }
 

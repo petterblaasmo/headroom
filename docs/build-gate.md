@@ -52,7 +52,7 @@ A run that names a test file goes straight through and takes no slot, and so doe
 
 | Where | What |
 |---|---|
-| Rules page | Switch the gate on or off, builds at once and test runs at once (1 to 6 each), longest wait (1 to 8 minutes) |
+| Settings page | Switch the gate on or off, builds at once and test runs at once (1 to 6 each), longest wait (1 to 8 minutes) |
 | `headroom gate-status` | Slots, builds starting, builds waiting |
 | `headroom gate-pass <project>` | Let that project's waiting builds start now |
 | `headroom gate-pass --all` | Let every waiting build start now |

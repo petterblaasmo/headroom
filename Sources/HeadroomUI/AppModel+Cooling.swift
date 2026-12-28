@@ -27,6 +27,9 @@ extension AppModel {
         slowed = cooling.slowed
     }
 
+    /// Whether its builds have been slowed for as long as they may be, and now finish at full speed.
+    func isFinishing(_ workload: Workload) -> Bool { snapshot.map { cooling.isFinishing(workload, in: $0) } ?? false }
+
     /// A person wants this one done: full speed, and left alone for a while.
     public func fullSpeed(_ id: String) {
         guard let one = cooling.slowed.first(where: { $0.id == id }) else { return }

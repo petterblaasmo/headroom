@@ -9,6 +9,7 @@
 | `headroom status` | Memory, swap, processor and disk, the findings, and the biggest causes |
 | `headroom status --json` | The same as one JSON snapshot |
 | `headroom history [--hours N]` | The minute history the app recorded, and its slow moments (default: 1 hour) |
+| `headroom heat [--days N]` | Average watts and time spent hot, day by day (default: 14) |
 
 ## Asking Claude
 
