@@ -96,6 +96,10 @@ public actor Monitor {
     /// Only what the build gate needs: no per-process rates, so no warm-up sample.
     public func quickSample() -> Snapshot { sample(topCount: 0, sensing: false) }
 
+    /// How much a counter has grown. The disk's is a sum over every disk, so it drops when one is taken out or a
+    /// disk image is closed; nothing is known about that moment.
+    static func gain(_ now: UInt64, _ before: UInt64) -> Double { now >= before ? Double(now - before) : 0 }
+
     private func sampleSystem() -> SystemStats {
         let now = ProcessInfo.processInfo.systemUptime
         let vm = Sys.vmStatistics()
@@ -117,14 +121,14 @@ public actor Monitor {
         var swapIn = 0.0, swapOut = 0.0, user = 0.0, system = 0.0, read = 0.0, write = 0.0
         if let last = lastSystem, now - last.time > 0.2 {
             let dt = now - last.time
-            swapIn = Double(counters.swapIns &- last.swapIns) * Double(page) / dt
-            swapOut = Double(counters.swapOuts &- last.swapOuts) * Double(page) / dt
+            swapIn = Self.gain(counters.swapIns, last.swapIns) * Double(page) / dt
+            swapOut = Self.gain(counters.swapOuts, last.swapOuts) * Double(page) / dt
             let delta = zip(ticks, last.cpuTicks).map { Double($0 &- $1) }
             let total = max(delta.reduce(0, +), 1)
             user = (delta[0] + delta[3]) / total
             system = delta[1] / total
-            read = Double(counters.diskRead &- last.diskRead) / dt
-            write = Double(counters.diskWritten &- last.diskWritten) / dt
+            read = Self.gain(counters.diskRead, last.diskRead) / dt
+            write = Self.gain(counters.diskWritten, last.diskWritten) / dt
         }
         lastSystem = counters
 

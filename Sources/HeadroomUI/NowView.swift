@@ -370,7 +370,7 @@ struct ModePicker: View {
                 ForEach(HeatMode.allCases, id: \.self) { mode in
                     let chosen = model.settings.heat == mode
                     Button {
-                        withAnimation(reduceMotion ? nil : Lun.glide) { model.settings.heatMode = mode }
+                        model.settings.heatMode = mode
                     } label: {
                         Text(mode.name)
                             .font(chosen ? Lun.button : Lun.body)
@@ -392,6 +392,7 @@ struct ModePicker: View {
             }
             .padding(2)
             .background(Lun.wash, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .animation(reduceMotion ? nil : Lun.glide, value: model.settings.heat)
             Text(model.settings.heat.line)
                 .font(Lun.subheadline)
                 .foregroundStyle(Lun.muted)

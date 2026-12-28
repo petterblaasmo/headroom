@@ -89,4 +89,24 @@ import Testing
         #expect(window.frame.height == overview)
         #expect(window.frame.maxY == 1_300)
     }
+
+    /// A toast used to animate the whole menu, so the window was resized for every frame of it, also while the
+    /// menu was closed.
+    @Test func aToastDoesNotDragTheWindowThroughAnAnimation() async throws {
+        let model = AppModel()
+        model.loadDemo(calm: true)
+        let (window, _) = hosted(model, height: 1_200)
+        try await settle(window) { window.frame.height != 1_200 }
+        let before = window.frame.height
+        var resizes = 0
+        let observer = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: nil) { _ in
+            MainActor.assumeIsolated { resizes += 1 }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        model.notice = Array(repeating: "A notice long enough to take several lines in the menu.", count: 4).joined(separator: " ")
+        model.show(toast: "Done")
+        try await settle(window) { false }
+        #expect(window.frame.height > before + 30)
+        #expect(resizes <= 3, "resized \(resizes) times")
+    }
 }

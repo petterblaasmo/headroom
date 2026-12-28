@@ -303,10 +303,12 @@ public final class History: @unchecked Sendable {
                     guard let text = sqlite3_column_text(statement, column) else { return [] }
                     return (try? Self.decoder.decode([String].self, from: Data(String(cString: text).utf8))) ?? []
                 }
+                // Up to 0.3.1 a disk image that was closed could count as petabytes. No disk does a terabyte a second.
+                let io = double(7) < 1_000_000 ? double(7) : 0
                 rows.append(MinuteRow(
                     minute: Date(timeIntervalSince1970: Double(sqlite3_column_int64(statement, 0))),
                     memoryUsed: double(1), swapUsedGB: double(2), swapMBps: double(3), cpuUser: double(4),
-                    cpuKernel: double(5), diskFreeGB: double(6), diskIOMBps: double(7),
+                    cpuKernel: double(5), diskFreeGB: double(6), diskIOMBps: io,
                     pressure: Int(sqlite3_column_int(statement, 8)), builds: Int(sqlite3_column_int(statement, 9)),
                     findings: strings(10), top: strings(11),
                     watts: known(12), temperature: known(13), fan: known(14), heat: strings(15)))
