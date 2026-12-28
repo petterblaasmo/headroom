@@ -37,18 +37,21 @@ public struct PopoverView: View {
         .foregroundStyle(Lun.ink)
         .tint(Lun.ink)
         .overlay(alignment: .bottom) {
-            if let toast = model.toast {
-                Toast(text: toast)
-                    .padding(.bottom, Lun.space6)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            // Only the toast moves. Animating the menu with it would resize the window for every frame.
+            ZStack {
+                if let toast = model.toast {
+                    Toast(text: toast)
+                        .padding(.bottom, Lun.space6)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                }
             }
+            .animation(reduceMotion ? nil : Lun.settle, value: model.toast)
         }
         // Show all, Show fewer, another page: the window is fitted to the menu (see WindowFit), and the menu
         // keeps to the top of it while the two differ.
         .background { if !rendering { WindowFitted { windowHeight = $0 } } }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         .frame(minHeight: heldHeight, maxHeight: rendering ? nil : .infinity, alignment: .top)
-        .animation(reduceMotion ? nil : Lun.settle, value: model.toast)
         .onExitCommand { if model.page != .overview { model.page = .overview } }
         // A question left unanswered is a no.
         .onChange(of: model.page) { _, page in if page != .disk { model.confirmingAutoClean = false } }

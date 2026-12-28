@@ -33,6 +33,22 @@ import Testing
         #expect(history.rows(since: .distantPast).map(\.minute) == [rows[2].minute])
     }
 
+    @Test func aDiskThatIsTakenOutDoesNotCountAsPetabytes() throws {
+        #expect(Monitor.gain(300, 100) == 200)
+        #expect(Monitor.gain(100, 300) == 0)
+        // Rows from before that was so are still in people's histories.
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("headroom-history-\(UUID().uuidString).sqlite")
+        defer {
+            for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: file.path + suffix) }
+        }
+        let history = try #require(History(file: file))
+        var wrong = row(0), right = row(1)
+        wrong.diskIOMBps = 303_329_757_190
+        right.diskIOMBps = 2_180
+        [wrong, right].forEach(history.record)
+        #expect(history.rows(since: start).map(\.diskIOMBps) == [0, 2_180])
+    }
+
     @Test func minuteLinesRepeatOnlyWhatChanged() {
         let lines = AskPrompt.minutes([
             row(0, swap: 380, findings: ["Swapping"]),
