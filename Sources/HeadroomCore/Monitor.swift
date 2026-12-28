@@ -35,6 +35,8 @@ public actor Monitor {
     private var lastBusy: [String: Date] = [:]
     /// When an installed app was last seen running in each simulator.
     private var simulatorsUsed: [String: Date] = [:]
+    /// When something last happened in each test browser.
+    private var browsersUsed: [String: Date] = [:]
     private let repos: RepoResolver
     /// Opened on the first sample that wants them; the build gate never does.
     private lazy var sensors = Sensors()
@@ -76,6 +78,14 @@ public actor Monitor {
             causes[index].quietFor = system.timestamp.timeIntervalSince(since)
         }
         simulatorsUsed = used
+        used = [:]
+        for index in causes.indices where causes[index].kind == .browser {
+            let id = causes[index].id
+            let since = causes[index].cpuPercent >= TestBrowsers.busyCPU ? system.timestamp : browsersUsed[id] ?? system.timestamp
+            used[id] = since
+            causes[index].quietFor = system.timestamp.timeIntervalSince(since)
+        }
+        browsersUsed = used
         let findings = Detectors.findings(system: system, causes: causes, processes: processes, thresholds: thresholds)
         let top = processes.sorted { $0.footprint > $1.footprint }.prefix(topCount)
         let hosts = Attribution.agentHostIDs(causes: causes, processes: processes)

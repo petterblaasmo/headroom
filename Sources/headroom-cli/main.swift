@@ -58,7 +58,7 @@ func statusText(_ snapshot: Snapshot) -> String {
     let settings = HeadroomSettings.load()
     if settings.gateEnabled {
         let state = BuildGate.readState()
-        print("\nBuild gate: \(snapshot.builds.count) of \(settings.maxConcurrentBuilds) slots used, \(state.waiting.count) waiting")
+        print("\nBuild gate: \(snapshot.builds.count) of \(settings.maxConcurrentBuilds) slots used, tests: \(snapshot.checks.count) of \(settings.checksAtOnce), \(state.waiting.count) waiting")
     }
     return lines.joined(separator: "\n")
 }
@@ -118,7 +118,7 @@ func gate() async {
     guard let json = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
           json["tool_name"] as? String == "Bash",
           let command = (json["tool_input"] as? [String: Any])?["command"] as? String,
-          BuildGate.isHeavyBuild(command) else { exit(0) }
+          let heavy = BuildGate.heavy(command) else { exit(0) }
     let settings = HeadroomSettings.load()
     guard settings.gateEnabled, ProcessInfo.processInfo.environment["HEADROOM_GATE"] != "off" else { exit(0) }
 
@@ -126,7 +126,9 @@ func gate() async {
     // A project the person told Headroom to leave alone never waits.
     guard !settings.leavesAlone(BuildGate.project(cwd: cwd)) else { exit(0) }
     var ticket = BuildGate.Ticket(pid: getpid(), cwd: cwd, command: String(command.prefix(200)),
-                                  build: BuildGate.heavyPart(of: command).map { String($0.prefix(60)) }, title: BuildGate.title(cwd: cwd))
+                                  build: String(heavy.part.prefix(60)), title: BuildGate.title(cwd: cwd), lane: heavy.lane)
+    let longestWait = settings.longestWait(heavy.lane)
+    let what = heavy.lane == .build ? "build" : "test run"
     let monitor = Monitor(thresholds: settings.thresholds)
     let started = Date()
     var reason = ""
@@ -135,10 +137,10 @@ func gate() async {
     while true {
         let snapshot = await monitor.quickSample()
         guard let verdict = try? BuildGate.withState({ state -> BuildGate.Verdict in
-            let verdict = BuildGate.decide(ticket: ticket, state: state, runningBuilds: snapshot.builds,
+            let verdict = BuildGate.decide(ticket: ticket, state: state, runningBuilds: heavy.lane == .build ? snapshot.builds : snapshot.checks,
                                            pressure: snapshot.system.pressure, settings: settings)
             passed = state.passes?.contains(ticket.id) == true
-            ahead = state.waiting.prefix { $0.id != ticket.id }.count
+            ahead = state.waiting.filter { $0.line == heavy.lane }.prefix { $0.id != ticket.id }.count
             state.passes?.removeAll { $0 == ticket.id }
             state.waiting.removeAll { $0.id == ticket.id }
             switch verdict {
@@ -148,7 +150,7 @@ func gate() async {
                 state.reservations.append(reservation)
             case .wait(let why):
                 ticket.reason = why
-                if Date().timeIntervalSince(started) < Double(settings.maxWaitSeconds) {
+                if Date().timeIntervalSince(started) < longestWait {
                     state.enqueue(ticket)
                 }
             }
@@ -162,7 +164,7 @@ func gate() async {
             if waited > 5, !reason.isEmpty {
                 recordHold(ticket, started: started, waited: waited, note: passed ? "let through by you" : reason)
                 let end = passed ? "The user then let it through." : "It ran once a slot was free."
-                hookOutput(["additionalContext": "Headroom held this build for \(Format.duration(waited)) because \(reason). \(end)"])
+                hookOutput(["additionalContext": "Headroom held this \(what) for \(Format.duration(waited)) because \(reason). \(end)"])
             }
             exit(0)
         case let .wait(why):
@@ -172,7 +174,7 @@ func gate() async {
                 ticket.fromPerson = ProcessInfo.processInfo.environment["T3CODE_THREAD_ID"]
                     .flatMap(AgentThreads.startedByPerson) ?? false
             }
-            if waited >= Double(settings.maxWaitSeconds) {
+            if waited >= longestWait {
                 if BuildGate.runsAfterLongestWait(snapshot.system) {
                     _ = try? BuildGate.withState { state in
                         var reservation = ticket
@@ -180,15 +182,15 @@ func gate() async {
                         state.reservations.append(reservation)
                     }
                     recordHold(ticket, started: started, waited: waited, note: "\(why), then run since memory kept up")
-                    hookOutput(["additionalContext": "Headroom held this build for \(Format.duration(waited)) because \(why). "
+                    hookOutput(["additionalContext": "Headroom held this \(what) for \(Format.duration(waited)) because \(why). "
                         + "It then ran anyway, since memory was keeping up."])
                     exit(0)
                 }
-                let place = ahead > 0 ? " \(ahead) other build\(ahead == 1 ? " was" : "s were") queued ahead of it." : ""
+                let place = ahead > 0 ? " \(ahead) other \(what)\(ahead == 1 ? " was" : "s were") queued ahead of it." : ""
                 recordHold(ticket, started: started, waited: waited, note: "\(why), then told to try again")
                 hookOutput([
                     "permissionDecision": "deny",
-                    "permissionDecisionReason": "Headroom's build gate held this build for \(Format.duration(waited)): \(why), "
+                    "permissionDecisionReason": "Headroom's build gate held this \(what) for \(Format.duration(waited)): \(why), "
                         + "and memory is short.\(place) Do work that needs no build first, then run it again, "
                         + "or ask the user to let it through in Headroom.",
                 ])
@@ -220,7 +222,8 @@ func gateStatus() async {
     let state = BuildGate.readState()
     print("Build gate \(settings.gateEnabled ? "on" : "off"): \(snapshot.builds.count) running, \(state.reservations.count) starting, "
         + "\(settings.maxConcurrentBuilds) allowed, waits up to \(Format.duration(Double(settings.maxWaitSeconds)))")
-    for build in snapshot.builds { print("  running   \(build.title) · \(build.detail)") }
+    print("Tests: \(snapshot.checks.count) running, \(settings.checksAtOnce) allowed, waits up to \(Format.duration(settings.longestWait(.check)))")
+    for build in snapshot.builds + snapshot.checks { print("  running   \(build.title) · \(build.detail)") }
     for ticket in state.reservations { print("  starting  \(ticket.command) (\(ticket.cwd))") }
     for ticket in state.waiting { print("  waiting   \(ticket.command) (\(ticket.cwd)), since \(ticket.since.formatted(date: .omitted, time: .standard))") }
 }

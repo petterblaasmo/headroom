@@ -5,6 +5,8 @@ public struct HeadroomSettings: Codable, Sendable, Equatable {
     public var gateEnabled = true
     /// Heavy builds allowed at once. Two fits a 24 GB Mac doing cold Swift builds.
     public var maxConcurrentBuilds = 2
+    /// Test runs and type checks allowed at once. Nil means two.
+    public var maxConcurrentChecks: Int?
     /// How long the gate holds an agent's build before giving up and telling it why.
     public var maxWaitSeconds = 480
     /// Folders whose git repos the disk janitor looks at. Nil means ~/Developer and the like, plus
@@ -55,6 +57,13 @@ public struct HeadroomSettings: Codable, Sendable, Equatable {
         try encoder.encode(self).write(to: Self.file, options: .atomic)
     }
 
+    public var checksAtOnce: Int { maxConcurrentChecks ?? 2 }
+    /// Checks are short, and an agent runs them all day, so the wait for one is too.
+    public static let longestCheckWait: TimeInterval = 120
+    public func longestWait(_ lane: BuildGate.Lane) -> TimeInterval {
+        lane == .check ? min(Self.longestCheckWait, TimeInterval(maxWaitSeconds)) : TimeInterval(maxWaitSeconds)
+    }
+    public func atOnce(_ lane: BuildGate.Lane) -> Int { lane == .check ? checksAtOnce : maxConcurrentBuilds }
     public var heat: HeatMode { heatMode ?? .balanced }
     public var stepsIn: Bool { autoRelief ?? true }
     public var cleansUp: Bool { autoClean ?? false }

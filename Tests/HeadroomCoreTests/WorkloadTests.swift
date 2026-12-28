@@ -80,7 +80,11 @@ private func snapshot(_ causes: [Cause]) -> Snapshot {
 }
 
 @Test func onlyWhatAnAgentRunsThroughAShellIsATask() throws {
-    let agent = try #require(causes().first { $0.id == "agent:200" })
+    // A script this time: a test runner is a cause of its own.
+    var tree = webTree()
+    let script = try #require(tree.firstIndex { $0.pid == 211 })
+    tree[script].args = ["node", "scripts/seed.js"]
+    let agent = try #require(causes(tree).first { $0.id == "agent:200" })
     #expect(agent.pids == [200, 201, 202, 210, 211, 240])
     // Not the agent, its watchdog or its MCP server, and not the shells, which only wait.
     #expect(agent.taskPIDs == [211])
@@ -107,11 +111,12 @@ private func snapshot(_ causes: [Cause]) -> Snapshot {
     #expect(work.project == "shop")
     #expect(work.agentIDs == ["agent:200"])
     #expect(Set(work.browserIDs) == ["browser:220", "browser:230"])
+    #expect(work.checkIDs == ["check:211"])
     #expect(work.serverIDs == ["server:\(site)"])
     #expect(work.footprint == webTree().filter { $0.pid >= 200 && $0.pid < 300 }.reduce(0) { $0 + $1.footprint })
-    #expect(work.summary() == "2 test browsers, dev server")
-    #expect(work.summary(pausedFor: 40) == "Paused 40 s ago · 2 test browsers, dev server")
-    #expect(work.summary(pausedFor: 3) == "Paused just now · 2 test browsers, dev server")
+    #expect(work.summary() == "2 test browsers, test run, dev server")
+    #expect(work.summary(pausedFor: 40) == "Paused 40 s ago · 2 test browsers, test run, dev server")
+    #expect(work.summary(pausedFor: 3) == "Paused just now · 2 test browsers, test run, dev server")
     #expect(work.toolsLine == "2 test browsers")
     // The host app is no workload, and the orphan is one of its own.
     #expect(snapshot.workloads.map(\.id).sorted() == ["work:\(other)", "work:\(site)"])

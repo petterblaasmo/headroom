@@ -258,7 +258,7 @@ struct ActivityView: View {
         case .pause: "pause.fill"
         case .slow: "tortoise"
         case .freed: "trash"
-        case .ended: "xmark"
+        case .ended, .closed: "xmark"
         case .shutDown: "power"
         case .updated: "arrow.down"
         }
@@ -274,7 +274,7 @@ struct TallyCard: View {
     var body: some View {
         HStack(spacing: 0) {
             cell("\(tally.buildsHeld)", tally.buildsHeld == 1 ? "build waited" : "builds waited", none: tally.buildsHeld == 0,
-                 help: "Builds Headroom made wait for their turn, so no more than a few ran at once"
+                 help: "Builds and test runs Headroom made wait for their turn, so no more than a few ran at once"
                      + (tally.heldSeconds >= 60 ? ": \(Format.minutes(tally.heldSeconds)) of waiting in all" : ""))
             rule
             cell("\(tally.pauses)", pauses, none: tally.pauses == 0,
@@ -328,8 +328,8 @@ struct QueueCard: View {
             VStack(spacing: 0) {
                 Button { shows.toggle() } label: {
                     HStack(spacing: Lun.space2) {
-                        FadingLine(text: waiting.count == 1 ? "1 build waiting for a turn" : "\(waiting.count) builds waiting for a turn")
-                        Text("\(running) of \(model.settings.maxConcurrentBuilds) running")
+                        FadingLine(text: waiting.count == 1 ? "1 command waiting for a turn" : "\(waiting.count) commands waiting for a turn")
+                        Text("\(running) running")
                             .font(Lun.callout)
                             .foregroundStyle(Lun.muted)
                             .monospacedDigit()
@@ -344,7 +344,7 @@ struct QueueCard: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Show the Builds That Are Waiting")
+                .help("Show What Is Waiting")
                 if shows {
                     ForEach(waiting.map(Waiting.init)) { item in
                         Hairline().padding(.horizontal, Lun.space4)

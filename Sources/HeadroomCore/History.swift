@@ -115,6 +115,8 @@ public struct HistoryEvent: Sendable, Equatable {
         case freed
         /// Ended a dev server that held `bytes` and had gone unused for `seconds`.
         case ended
+        /// Closed test browsers that held `bytes` and had gone unused for `seconds`.
+        case closed
         /// Shut down a simulator that held `bytes` and had gone unused for `seconds`.
         case shutDown
         /// Replaced itself with version `subject`.
@@ -144,19 +146,20 @@ public struct HistoryEvent: Sendable, Equatable {
         switch kind {
         case .freed: "Disk"
         case .updated: "Headroom"
-        case .pause, .slow, .hold, .ended, .shutDown: subject
+        case .pause, .slow, .hold, .closed, .ended, .shutDown: subject
         }
     }
 
-    /// What was done and why, in one line: "Build waited 8 min · 2 of 2 build slots are in use".
+    /// What was done and why, in one line: "Waited 8 min · 2 of 2 build slots are in use".
     public var what: String {
         let done: String
         switch kind {
-        case .hold: done = "Build waited \(Format.duration(seconds))"
+        case .hold: done = "Waited \(Format.duration(seconds))"
         case .pause: done = "Paused for \(Format.duration(seconds))" + (bytes > 0 ? ", held \(Format.bytes(bytes))" : "")
         case .slow: done = "Build slowed for \(Format.duration(seconds))"
         case .freed: done = "Freed \(Format.bytes(bytes))"
         case .ended: done = "Dev server ended" + (bytes > 0 ? ", held \(Format.bytes(bytes))" : "")
+        case .closed: done = "Test browser closed" + (bytes > 0 ? ", held \(Format.bytes(bytes))" : "")
         case .shutDown: done = "Shut down" + (bytes > 0 ? ", held \(Format.bytes(bytes))" : "")
         case .updated: done = "Updated to \(subject)"
         }
@@ -195,7 +198,7 @@ public struct DayTally: Sendable, Equatable {
                 pausedSeconds += event.seconds
             case .freed:
                 freedBytes += event.bytes
-            case .slow, .ended, .shutDown, .updated:
+            case .slow, .closed, .ended, .shutDown, .updated:
                 break
             }
         }

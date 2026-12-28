@@ -82,7 +82,9 @@ private func causes(_ processes: [ProcessSample] = incidentTree()) -> [Cause] {
     let next = ProcessSample(pid: 10, ppid: 1, execName: "node", args: ["node", "/w/node_modules/.bin/next", "build"])
     #expect(Known.isBuildDriver(next))
     let tsc = ProcessSample(pid: 11, ppid: 1, execName: "node", args: ["node", "/w/node_modules/.bin/tsc", "-b"])
-    #expect(Known.isBuildDriver(tsc))
+    // A type check stands in the line for checks.
+    #expect(!Known.isBuildDriver(tsc))
+    #expect(Known.checkWords(tsc) != nil)
     let dev = ProcessSample(pid: 12, ppid: 1, execName: "node", args: ["node", "/w/node_modules/.bin/next", "dev"])
     #expect(!Known.isBuildDriver(dev))
     // Turbopack's dev workers have "webpack-loaders" in their path.

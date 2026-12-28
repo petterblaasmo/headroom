@@ -13,7 +13,7 @@ struct NowView: View {
             Meters(model: model, system: snapshot.system)
         }
         Suggested(model: model, snapshot: snapshot)
-        QueueCard(model: model, running: snapshot.builds.count)
+        QueueCard(model: model, running: snapshot.builds.count + snapshot.checks.count)
         UsingMemory(model: model, snapshot: snapshot)
     }
 }
@@ -223,6 +223,7 @@ struct Suggested: View {
             switch suggestion.kind {
             case .simulator: (label, help) = ("Shut down", "Shut the Simulator Down; What Is Installed in It Stays")
             case .servers: (label, help) = ("End", "End the Dev Servers Nothing Is Connected To")
+            case .browsers: (label, help) = ("Close", "Close the Test Browsers Nothing Happens In")
             case .app: (label, help) = ("Restart", "Quit It and Open It Again; It May Ask You to Save First")
             }
             return Row(id: suggestion.id, title: suggestion.title, line: suggestion.line, bytes: suggestion.bytes, label: label,

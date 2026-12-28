@@ -23,6 +23,18 @@ Matched per shell segment, so `cd app && swift build 2>&1 | tail` counts.
 | JavaScript | `npm`, `pnpm`, `yarn` or `bun` with `build` or `run build`; `next`, `vite`, `astro` or `nuxt` with `build` |
 | Scripts | Anything named `build.sh` |
 
+## Tests and type checks
+
+These are short, use every core and are run all day, so they take turns in a line of their own: two at once, and two minutes at most. They never wait for a build, and a build never waits for them.
+
+| What | Commands |
+|---|---|
+| Tests | `jest`, `vitest`, `mocha`, `playwright test`, also through `npx`, `pnpm exec` and the like |
+| Type checks | `tsc` |
+| Scripts | `test`, `check`, `typecheck` and `e2e` through `npm`, `pnpm`, `yarn` or `bun` |
+
+A run that names a test file goes straight through and takes no slot, and so does anything in watch mode.
+
 ## What happens to one
 
 | Situation | Result |
@@ -40,7 +52,7 @@ Matched per shell segment, so `cd app && swift build 2>&1 | tail` counts.
 
 | Where | What |
 |---|---|
-| Rules page | Switch the gate on or off, builds at once (1 to 6), longest wait (1 to 8 minutes) |
+| Rules page | Switch the gate on or off, builds at once and test runs at once (1 to 6 each), longest wait (1 to 8 minutes) |
 | `headroom gate-status` | Slots, builds starting, builds waiting |
 | `headroom gate-pass <project>` | Let that project's waiting builds start now |
 | `headroom gate-pass --all` | Let every waiting build start now |

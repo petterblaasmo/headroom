@@ -12,7 +12,7 @@ public enum Known {
     /// JS tools that compile when run as `<tool> build` (dev servers use the same binaries with `dev`).
     static let jsBuildTools: Set<String> = ["next", "vite", "astro", "nuxt", "turbo", "remix", "svelte-kit"]
     /// JS tools that always compile.
-    static let jsCompilers: Set<String> = ["tsc", "webpack", "webpack-cli", "rollup"]
+    static let jsCompilers: Set<String> = ["webpack", "webpack-cli", "rollup"]
     public static let languageServers: Set<String> = [
         "sourcekit-lsp", "tsserver", "typescript-language-server", "vtsls", "rust-analyzer", "gopls", "pyright",
     ]
@@ -42,6 +42,38 @@ public enum Known {
         guard scriptHosts.contains(process.execName), let args = process.args, args.count > 1 else { return nil }
         let script = (args[1] as NSString).lastPathComponent
         return agents.contains(script) ? script : nil
+    }
+
+    /// What a test run or a type check is, from the words of its command: "Tests", "Type check", or nil. The gate
+    /// asks the same of a command before it starts, so the two agree on what takes a slot.
+    static func check(_ words: [String]) -> String? {
+        guard let first = words.first else { return nil }
+        let tool = (first as NSString).lastPathComponent
+        let rest = words.dropFirst()
+        switch tool {
+        case "tsc": return Set(rest).isDisjoint(with: ["-w", "--watch", "-v", "--version", "--init", "-h", "--help", "--showConfig"]) ? "Type check" : nil
+        case "jest", "jest.js", "vitest", "vitest.mjs", "mocha", "mocha.js":
+            return Set(rest).isDisjoint(with: ["--watch", "--watchAll", "watch", "--ui", "--version", "--help", "--listTests", "--showConfig"]) ? "Tests" : nil
+        case "playwright", "playwright-core": return rest.first == "test" && !rest.contains("--ui") && !rest.contains("--list") ? "Tests" : nil
+        default: return nil
+        }
+    }
+
+    /// Whether a test run names the files it is for, as an agent does while it works on one.
+    static func isNarrow(_ words: [String]) -> Bool {
+        words.dropFirst().contains { word in
+            !word.hasPrefix("-") && word.range(of: #"\.(test|spec|e2e)\.|__tests__/\S+\.|\.[cm]?[jt]sx?(:\d+)?$"#, options: .regularExpression) != nil
+                && word.range(of: #"\.config\."#, options: .regularExpression) == nil
+        }
+    }
+
+    /// The command of a test run or type check, without the `node` in front, or nil for any other process.
+    static func checkWords(_ process: ProcessSample) -> [String]? {
+        guard scriptHosts.contains(process.execName), let args = process.args, let first = args.first else { return nil }
+        // Vitest renames itself to "node (vitest)" and drops the rest.
+        if first.hasPrefix("node (vitest") { return ["vitest"] }
+        let words = Array(args.dropFirst())
+        return check(words) == nil ? nil : words
     }
 
     /// A build driver that compiles and nothing else. `swift test`, `cargo test`, `xcodebuild test` and `swift run`
@@ -77,8 +109,8 @@ public enum Known {
         let head = words.prefix(2)
         let rest = Set(words.dropFirst())
         if head.contains(where: ["vite", "webpack-dev-server"].contains) { return !rest.contains("build") }
-        if head.contains(where: jsBuildTools.contains) { return !rest.isDisjoint(with: ["dev", "start", "preview", "serve"]) }
-        if head.contains(where: packageManagers.contains) { return !rest.isDisjoint(with: ["dev", "start", "serve"]) }
+        if head.contains(where: jsBuildTools.contains) { return !Set(rest).isDisjoint(with: ["dev", "start", "preview", "serve"]) }
+        if head.contains(where: packageManagers.contains) { return !Set(rest).isDisjoint(with: ["dev", "start", "serve"]) }
         return false
     }
 }
@@ -157,6 +189,10 @@ public enum Attribution {
                 key = "server:\(root ?? String(server.pid))"
                 kind = .server
                 anchor = server
+            } else if let run = ancestors.last(where: { Known.checkWords($0) != nil }) {
+                key = "check:\(run.pid)"
+                kind = .check
+                anchor = run
             } else if let agent {
                 key = "agent:\(agent.pid)"
                 kind = .agent
@@ -230,8 +266,11 @@ public enum Attribution {
                     ProcessPart(pid: $0.pid, name: $0.displayName, footprint: $0.footprint, cpuPercent: $0.cpuPercent)
                 },
                 watts: group.members.reduce(0) { $0 + $1.watts },
-                compilingPIDs: group.kind != .build ? []
-                    : group.members.filter { Known.onlyCompiles(group.anchor) || Known.compilers.contains($0.execName) }.map(\.pid).sorted()
+                compilingPIDs: group.kind == .check
+                    ? Known.checkWords(group.anchor).flatMap(Known.check) == "Type check" ? group.members.map(\.pid).sorted() : []
+                    : group.kind != .build ? []
+                    : group.members.filter { Known.onlyCompiles(group.anchor) || Known.compilers.contains($0.execName) }.map(\.pid).sorted(),
+                isNarrow: Known.checkWords(group.anchor).map(Known.isNarrow) ?? false
             )
         }
         .sorted { ($0.footprint, $0.cpuPercent) > ($1.footprint, $1.cpuPercent) }
@@ -319,6 +358,8 @@ public enum Attribution {
             }
             if let triggeredBy { context.append("by \(triggeredBy.execName)") }
             return (title, context.joined(separator: " · "))
+        case .check:
+            return (Known.checkWords(anchor).flatMap(Known.check) ?? "Tests", context.joined(separator: " · "))
         case .languageServer:
             return (anchor.execName, context.joined(separator: " · "))
         case .browser:

@@ -40,6 +40,13 @@ public enum ProcessControl {
     public static func isAlive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
 }
 
+public enum TestBrowsers {
+    /// How long nothing must have happened in a test browser before it is called unused.
+    public static let unusedAfter: TimeInterval = 600
+    /// CPU, in percent of one core, that a test browser uses when something is going on in it.
+    public static let busyCPU = 1.0
+}
+
 public enum Simulators {
     /// How long no app must have done anything in a simulator before it is called unused.
     public static let unusedAfter: TimeInterval = 600

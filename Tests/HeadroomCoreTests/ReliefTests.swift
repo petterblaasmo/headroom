@@ -225,14 +225,14 @@ extension Run {
     let gb: UInt64 = 1_073_741_824
     let hold = HistoryEvent(at: at, kind: .hold, subject: "shop · main", seconds: 480, note: "2 of 2 build slots are in use")
     #expect(hold.who == "shop · main")
-    #expect(hold.what == "Build waited 8 min · 2 of 2 build slots are in use")
+    #expect(hold.what == "Waited 8 min · 2 of 2 build slots are in use")
     #expect(HistoryEvent(at: at, kind: .pause, subject: "shop", seconds: 180, bytes: 5 * gb, note: "memory was short").what
         == "Paused for 3 min, held 5.0 GB · memory was short")
     let freed = HistoryEvent(at: at, kind: .freed, subject: "2 finished worktrees", bytes: 21 * gb)
     #expect(freed.who == "Disk")
     #expect(freed.what == "Freed 21 GB · 2 finished worktrees")
     // Events from before notes were kept have none.
-    #expect(HistoryEvent(at: at, kind: .hold, subject: "shop", seconds: 40).what == "Build waited 40 s")
+    #expect(HistoryEvent(at: at, kind: .hold, subject: "shop", seconds: 40).what == "Waited 40 s")
     let updated = HistoryEvent(at: at, kind: .updated, subject: "0.3.0", note: "was 0.2.0")
     #expect(updated.who == "Headroom")
     #expect(updated.what == "Updated to 0.3.0 · was 0.2.0")

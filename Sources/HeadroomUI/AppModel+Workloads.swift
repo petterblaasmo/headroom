@@ -171,6 +171,26 @@ extension AppModel {
 
 /// Doing what the first page suggests.
 extension AppModel {
+    /// Closes test browsers because the person asked.
+    public func closeBrowsers(_ browsers: [Cause]) {
+        let pids = browsers.flatMap(\.pids)
+        guard !pids.isEmpty, let snapshot else { return }
+        notice = nil
+        if recordsHistory {
+            let events = browsers.map { browser in
+                let place = snapshot.workloads.first { $0.browserIDs.contains(browser.id) }?.title ?? browser.title
+                return HistoryEvent(at: snapshot.system.timestamp, kind: .closed, subject: place, seconds: browser.quietFor,
+                                    bytes: browser.footprint, note: "closed by you")
+            }
+            reloadToday { history in events.forEach { history.record($0) } }
+        }
+        Task {
+            await ProcessControl.terminate(pids)
+            await refresh()
+        }
+        show(toast: browsers.count == 1 ? "Closing test browser" : "Closing \(browsers.count) test browsers")
+    }
+
     public func perform(_ suggestion: Suggestion) {
         guard let snapshot else { return }
         switch suggestion.kind {
@@ -178,6 +198,8 @@ extension AppModel {
             if let simulator = snapshot.cause(suggestion.id) { shutDown(simulator) }
         case .servers:
             endLeftovers(of: suggestion.subjects.compactMap(snapshot.workload))
+        case .browsers:
+            closeBrowsers(suggestion.subjects.compactMap(snapshot.cause))
         case .app:
             if let app = snapshot.cause(suggestion.id) { restart(app) }
         }

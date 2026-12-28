@@ -23,6 +23,8 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
     public var watts: Double
     public var agentIDs: [String]
     public var buildIDs: [String]
+    /// Its test runs and type checks.
+    public var checkIDs: [String]
     public var browserIDs: [String]
     public var serverIDs: [String]
     public var otherIDs: [String]
@@ -38,7 +40,7 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
     public init(id: String, title: String, project: String? = nil, footprint: UInt64, cpuPercent: Double,
                 agentIDs: [String] = [], buildIDs: [String] = [], browserIDs: [String] = [], serverIDs: [String] = [],
                 otherIDs: [String] = [], ports: [Int] = [], clients: Int = 0, serverAge: TimeInterval = 0, quietFor: TimeInterval = 0,
-                watts: Double = 0) {
+                watts: Double = 0, checkIDs: [String] = []) {
         self.id = id
         self.title = title
         self.project = project ?? title
@@ -47,6 +49,7 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
         self.watts = watts
         self.agentIDs = agentIDs
         self.buildIDs = buildIDs
+        self.checkIDs = checkIDs
         self.browserIDs = browserIDs
         self.serverIDs = serverIDs
         self.otherIDs = otherIDs
@@ -56,12 +59,12 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
         self.quietFor = quietFor
     }
 
-    public var causeIDs: [String] { agentIDs + buildIDs + browserIDs + serverIDs + otherIDs }
+    public var causeIDs: [String] { agentIDs + buildIDs + checkIDs + browserIDs + serverIDs + otherIDs }
     /// Servers and browsers nothing is using, with no build going on beside them: nothing connected and no
     /// CPU used for ten minutes, or for an hour where the ports are not known.
     public var leftoverIDs: [String] {
         let enough = ports.isEmpty ? Self.leftoverAfter : Self.unopenedAfter
-        guard !serverIDs.isEmpty, buildIDs.isEmpty, quietFor >= enough else { return [] }
+        guard !serverIDs.isEmpty, buildIDs.isEmpty, checkIDs.isEmpty, quietFor >= enough else { return [] }
         return serverIDs + browserIDs
     }
     /// What its servers are doing, for a list of servers: "Idle for 2 h · port 3000 · up 2 d 9 h". What
@@ -106,7 +109,7 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
         // An idle server is one to end, and its port is how a person knows which one it is.
         let idle = pausedFor == nil && quietFor >= 300
         let servers = idle && ports.count == 1 ? "port \(ports[0])" : count(serverIDs, "dev server") ?? ""
-        let things = [toolsLine, servers].filter { !$0.isEmpty }.joined(separator: ", ")
+        let things = [toolsLine, count(checkIDs, "test run") ?? "", servers].filter { !$0.isEmpty }.joined(separator: ", ")
         var state: String?
         if let pausedFor {
             state = pausedFor < 10 ? "Paused just now" : "Paused \(Format.duration(pausedFor)) ago"
@@ -121,7 +124,7 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
 }
 
 public enum Workloads {
-    static let kinds: Set<CauseKind> = [.agent, .build, .languageServer, .browser, .server]
+    static let kinds: Set<CauseKind> = [.agent, .build, .check, .languageServer, .browser, .server]
 
     /// Gathers causes per checkout. What an agent started goes with the checkout the agent sits in,
     /// wherever its build happens to run.
@@ -150,7 +153,7 @@ public enum Workloads {
                             agentIDs: ids(.agent), buildIDs: ids(.build), browserIDs: ids(.browser), serverIDs: ids(.server),
                             otherIDs: ids(.languageServer), ports: Set(group.flatMap(\.ports)).sorted(),
                             clients: group.reduce(0) { $0 + $1.clients }, serverAge: group.map(\.age).max() ?? 0,
-                            watts: group.reduce(0) { $0 + $1.watts })
+                            watts: group.reduce(0) { $0 + $1.watts }, checkIDs: ids(.check))
         }
         .sorted { ($0.footprint, $0.id) > ($1.footprint, $1.id) }
     }
@@ -224,6 +227,7 @@ extension Snapshot {
         var pids = (workload.buildIDs + workload.browserIDs).flatMap { cause($0)?.pids ?? [] }
         if scope == .everything {
             pids += workload.serverIDs.flatMap { cause($0)?.pids ?? [] }
+            pids += workload.checkIDs.flatMap { cause($0)?.pids ?? [] }
             pids += workload.agentIDs.flatMap { cause($0)?.taskPIDs ?? [] }
         }
         return Array(Set(pids)).sorted()

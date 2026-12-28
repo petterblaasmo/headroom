@@ -175,3 +175,40 @@ private func build(_ pid: Int32) -> Cause {
     #expect(!BuildGate.runsAfterLongestWait(stats(pressure: .warning)))
     #expect(!BuildGate.runsAfterLongestWait(stats(pressure: .normal, swapRate: 40 * 1_048_576)))
 }
+
+@Test(arguments: [
+    "npx jest", "npm test", "npm run check", "pnpm typecheck", "npx tsc --noEmit", "cd app && npx vitest run --reporter dot 2>&1 | tail",
+    "npm run test:unit -- --silent", "pnpm exec playwright test", "node_modules/.bin/tsc -p .", "bun test", "npx --yes tsc --noEmit",
+    "npx jest --config jest.config.ts", "CI=1 yarn jest",
+])
+func wholeProjectChecksStandInTheirOwnLine(_ command: String) {
+    #expect(BuildGate.heavy(command)?.lane == .check)
+    #expect(!BuildGate.isHeavyBuild(command))
+}
+
+@Test(arguments: [
+    "npx jest src/features/meals/__tests__/meal.test.tsx", "npx vitest run src/lib/date.spec.ts", "npx tsc --version", "npx vitest --watch",
+    "npx playwright install", "npx playwright test e2e/login.spec.ts:12", "npm run dev", "npm install", "git commit -m 'npm test'",
+    "npx eslint .", "node server.js", "npm run testimonials", "ls node_modules/.bin/jest", "npm test -- src/a.test.ts",
+])
+func aSingleFileAndEverythingElseGoesStraightThrough(_ command: String) {
+    #expect(BuildGate.heavy(command) == nil)
+}
+
+@Test func aCommandThatChecksAndBuildsGoesWithTheBuilds() {
+    #expect(BuildGate.heavy("npm test && npm run build")?.lane == .build)
+    #expect(BuildGate.heavy("npm test 2>&1 | tail -5")?.part == "npm test")
+}
+
+@Test func buildsAndChecksDoNotWaitForEachOther() throws {
+    let check = BuildGate.Ticket(id: "c", pid: 1, cwd: "/w", command: "npx jest", lane: .check)
+    let state = BuildGate.State(reservations: [BuildGate.Ticket(pid: 2, cwd: "/w", command: "swift build"),
+                                               BuildGate.Ticket(pid: 3, cwd: "/w", command: "swift build", lane: .build)],
+                                waiting: [BuildGate.Ticket(pid: 4, cwd: "/w", command: "swift build")])
+    let settings = HeadroomSettings()
+    #expect(BuildGate.decide(ticket: check, state: state, runningBuilds: [], pressure: .normal, settings: settings) == .admit)
+    #expect(BuildGate.decide(ticket: check, state: state, runningBuilds: [build(10), build(11)], pressure: .normal, settings: settings)
+        == .wait("2 of 2 test slots are in use (Swift build b10, Swift build b11)"))
+    #expect(settings.longestWait(.check) == 120)
+    #expect(settings.longestWait(.build) == 480)
+}

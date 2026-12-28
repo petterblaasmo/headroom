@@ -4,6 +4,17 @@ import Foundation
 /// Admits heavy builds a few at a time so parallel coding agents can't swamp memory.
 /// Agents reach it through a Claude Code PreToolUse hook (`headroom gate`).
 public enum BuildGate {
+    /// Builds and checks take turns in lines of their own: a type check of ten seconds should not stand behind
+    /// builds of ten minutes.
+    public enum Lane: String, Codable, Sendable {
+        /// Compiles a project.
+        case build
+        /// Runs tests over a whole project, or checks its types.
+        case check
+
+        var noun: String { self == .build ? "build" : "test" }
+    }
+
     /// Commands that start a full-core compile. Matched per shell segment, so `cd x && swift build` counts.
     static let heavyPatterns: [NSRegularExpression] = [
         #"^swift\s+(build|test|run)\b"#,
@@ -15,7 +26,34 @@ public enum BuildGate {
         #"^(bash\s+|sh\s+|zsh\s+)?(\./)?[\w./-]*build\.sh\b"#,
     ].map { try! NSRegularExpression(pattern: $0) }
 
+    /// Scripts that by custom run a project's tests or type checks.
+    static let checkScripts = try! NSRegularExpression(
+        pattern: #"^(npm|pnpm|yarn|bun)\s+(run\s+)?(test|t|check|typecheck|type-check|tsc|e2e)(:[\w:-]+)?(\s|$)"#)
+    /// What only hands the command on: `npx jest`, `pnpm exec tsc`, `node_modules/.bin/vitest`.
+    static let runners = try! NSRegularExpression(
+        pattern: #"^((npx|bunx)(\s+(--yes|-y|--no-install|--bun))*|(npm|pnpm|yarn|bun)\s+(exec|dlx|x)(\s+--)?|node|yarn|pnpm)\s+(?=[\w./@-]*(tsc|jest|vitest|mocha|playwright)\S*(\s|$))"#)
+
     public static func isHeavyBuild(_ command: String) -> Bool { heavyPart(of: command) != nil }
+
+    /// Which line a command stands in, and the part of it that says so; nil when it need not wait. A command
+    /// that both checks and builds goes with the builds.
+    public static func heavy(_ command: String) -> (lane: Lane, part: String)? {
+        if let part = heavyPart(of: command) { return (.build, part) }
+        return segments(of: command).first(where: isCheck).map { (.check, tidied($0)) }
+    }
+
+    static func isCheck(_ segment: String) -> Bool {
+        let range = NSRange(segment.startIndex..., in: segment)
+        let plain = tidied(runners.stringByReplacingMatches(in: segment, range: range, withTemplate: ""))
+        let words = plain.split(separator: " ").map(String.init)
+        guard Known.check(words) != nil || checkScripts.firstMatch(in: segment, range: range) != nil else { return false }
+        return !Known.isNarrow(words) && Set(words).isDisjoint(with: ["--watch", "--help", "--version"])
+    }
+
+    /// Where its output goes is not part of what a command is.
+    private static func tidied(_ segment: String) -> String {
+        segment.replacingOccurrences(of: #"\s+\d*[<>].*$"#, with: "", options: .regularExpression)
+    }
 
     /// The part of a command that is the build: `swift test` out of `cd app && swift test 2>&1 | tail`.
     public static func heavyPart(of command: String) -> String? {
@@ -23,8 +61,7 @@ public enum BuildGate {
             let range = NSRange(segment.startIndex..., in: segment)
             return heavyPatterns.contains { $0.firstMatch(in: segment, range: range) != nil }
         }
-        // Where its output goes is not part of what it is.
-        .map { $0.replacingOccurrences(of: #"\s+\d*[<>].*$"#, with: "", options: .regularExpression) }
+        .map(tidied)
     }
 
     /// The project a build runs in: the repository's name, or the folder's outside one.
@@ -76,9 +113,13 @@ public enum BuildGate {
         /// It comes from a T3 Code thread a person started, not one an agent started for its own work. Nil when
         /// T3 Code could not say, or in a state file written by an older version.
         public var fromPerson: Bool?
+        /// Which line it stands in. Nil in a state file written by an older version, which only knew builds.
+        public var lane: Lane?
 
         public init(id: String = UUID().uuidString, pid: Int32, since: Date = Date(), cwd: String, command: String,
-                    build: String? = nil, title: String? = nil, reason: String? = nil, fromPerson: Bool? = nil) {
+                    build: String? = nil, title: String? = nil, reason: String? = nil, fromPerson: Bool? = nil,
+                    lane: Lane? = nil) {
+            self.lane = lane
             self.id = id
             self.pid = pid
             self.since = since
@@ -90,6 +131,7 @@ public enum BuildGate {
             self.fromPerson = fromPerson
         }
 
+        public var line: Lane { lane ?? .build }
         public var name: String { title ?? (cwd as NSString).lastPathComponent }
     }
 
@@ -129,14 +171,16 @@ public enum BuildGate {
     public static let reservationLifetime: TimeInterval = 45
 
     /// Pure decision: may `ticket` start now? Running builds come from the process table, so a
-    /// build that ends frees its slot without any bookkeeping.
+    /// build that ends frees its slot without any bookkeeping. `runningBuilds` are those in the ticket's own lane.
     public static func decide(ticket: Ticket, state: State, runningBuilds: [Cause], pressure: MemoryPressure,
                               settings: HeadroomSettings, now: Date = Date()) -> Verdict {
         // A person's word goes before the count and before memory: it is their Mac.
         if state.passes?.contains(ticket.id) == true { return .admit }
-        let reserved = state.reservations.filter { now.timeIntervalSince($0.since) < reservationLifetime }.count
+        let lane = ticket.line
+        let slots = settings.atOnce(lane)
+        let reserved = state.reservations.filter { $0.line == lane && now.timeIntervalSince($0.since) < reservationLifetime }.count
         let used = runningBuilds.count + reserved
-        let free = settings.maxConcurrentBuilds - used
+        let free = slots - used
         if pressure == .critical {
             return .wait("memory pressure is critical")
         }
@@ -145,11 +189,11 @@ public enum BuildGate {
                 [build.title, build.repo?.shortName].compactMap { $0 }.joined(separator: " ")
             }
             let list = names.isEmpty ? "" : " (\(names.joined(separator: ", ")))"
-            return .wait("\(used) of \(settings.maxConcurrentBuilds) build slots are in use\(list)")
+            return .wait("\(used) of \(slots) \(lane.noun) slots are in use\(list)")
         }
         // First come, first served: only the oldest `free` waiters may go.
-        let ahead = state.waiting.prefix { $0.id != ticket.id }.count
-        return ahead < free ? .admit : .wait("\(ahead) other build\(ahead == 1 ? " is" : "s are") queued first")
+        let ahead = state.waiting.filter { $0.line == lane }.prefix { $0.id != ticket.id }.count
+        return ahead < free ? .admit : .wait("\(ahead) other \(lane.noun)\(ahead == 1 ? " is" : "s are") queued first")
     }
 
     /// Whether a build whose longest wait has run out may start anyway. The slots stand for memory: when memory
