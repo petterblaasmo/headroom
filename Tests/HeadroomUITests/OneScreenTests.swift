@@ -19,6 +19,7 @@ import Testing
 
     @Test func hotNeedsHalfAMinuteAndLastsUntilItIsFiveDegreesCooler() {
         let model = AppModel()
+        model.recordsHistory = false
         let start = Date()
         func feed(_ celsius: Double, from: Int, to: Int) {
             for second in stride(from: from, to: to, by: 3) {
@@ -37,6 +38,16 @@ import Testing
         #expect(model.hotSince != nil)
         feed(70, from: 160, to: 220)
         #expect(model.hotSince == nil)
+    }
+
+    @Test func theChartDrawsTheLastMinutesUntilThereIsAnHour() {
+        let model = AppModel()
+        model.recordsHistory = false
+        #expect(model.chart.isEmpty)
+        for second in 0..<4 { model.apply(Demo.calmSnapshot(at: Date().addingTimeInterval(Double(second) * 3))) }
+        #expect(model.chart.count == 4)
+        model.loadDemo(calm: true)
+        #expect(model.chart == model.hour)
     }
 
     @Test func theChartHasAGapWhereTheMacSlept() {

@@ -10,7 +10,7 @@ struct NowView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Lun.space3) {
             StatusHead(model: model, snapshot: snapshot)
-            if snapshot.system.watts != nil { PowerChart(points: model.hour, now: snapshot.system, hot: model.isHot) }
+            if snapshot.system.watts != nil { PowerChart(points: model.chart, now: snapshot.system, hot: model.isHot) }
         }
         if model.isShort {
             MemoryList(model: model, snapshot: snapshot)
@@ -105,9 +105,11 @@ struct StatusHead: View {
         }
         if model.hotSince != nil {
             if model.settings.heat == .fast { return "Nothing is slowed while it is set to Fast." }
-            // Slowed for as long as an agent waits, or let through by a person.
-            let building = snapshot.workloads.contains { !snapshot.compiling($0).isEmpty }
-            return building ? "The builds left are finishing at full speed." : "No agent’s build is behind it."
+            // Slowed for as long as an agent waits for a command.
+            if snapshot.workloads.contains(where: model.isFinishing) { return "The builds left are finishing at full speed." }
+            if snapshot.workloads.contains(where: { !snapshot.compiling($0).isEmpty }) { return "Agents’ builds are slowed one at a time." }
+            let named = model.heatSources.reduce(0) { $0 + $1.watts }
+            return named < (snapshot.system.watts ?? 0) * 0.4 ? "Most of it is macOS’s own work, the screen and graphics." : "No agent’s build is behind it."
         }
         return "Nothing for you to do."
     }
@@ -247,7 +249,7 @@ struct HeatList: View {
                 Hairline().padding(.horizontal, Lun.space4)
             }
             if let watts = snapshot.system.watts {
-                ListRow(title: "macOS and the rest", line: "Screen, memory and system work",
+                ListRow(title: "macOS and the rest", line: "Its own work, screen and graphics",
                         value: number(max(0, watts - rows.reduce(0) { $0 + $1.watts })), action: nil) {}
             }
         }

@@ -42,6 +42,13 @@ extension AppModel {
     /// Who draws the power, averaged over the last half minute.
     public var heatSources: [HeatSource] { HeatSource.averaged(lastHalfMinute) }
 
+    /// What the power chart draws: the last hour, or the last minutes until there are enough of those.
+    public var chart: [PowerPoint] {
+        guard hour.count < 5 else { return hour }
+        let since = hour.last?.at.addingTimeInterval(60) ?? .distantPast
+        return hour + systemHistory.filter { $0.timestamp >= since }.compactMap { stats in stats.watts.map { PowerPoint(at: stats.timestamp, watts: $0) } }
+    }
+
     /// Reads today's moments and what Headroom did from the history.
     public func refreshMoments() {
         reloadToday()
