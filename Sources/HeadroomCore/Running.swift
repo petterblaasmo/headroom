@@ -29,6 +29,7 @@ public struct RunningItem: Sendable, Identifiable, Equatable {
     public var line: String
     public var footprint: UInt64
     public var cpuPercent: Double
+    public var watts: Double
     public var processes: Int
     /// Whether it has a dev server running.
     public var serves: Bool
@@ -64,7 +65,7 @@ public enum RunningFilter: String, Sendable, CaseIterable {
 }
 
 public enum RunningSort: Sendable {
-    case memory, cpu
+    case memory, cpu, watts
 }
 
 extension Snapshot {
@@ -77,7 +78,7 @@ extension Snapshot {
             let alone = workload.agentIDs.isEmpty && workload.buildIDs.isEmpty && workload.checkIDs.isEmpty && !workload.serverIDs.isEmpty
             return RunningItem(id: workload.id, kind: .work, title: workload.title,
                                line: alone ? workload.serverLine : workload.summary(), footprint: workload.footprint,
-                               cpuPercent: workload.cpuPercent, processes: causes.reduce(0) { $0 + $1.processCount },
+                               cpuPercent: workload.cpuPercent, watts: workload.watts, processes: causes.reduce(0) { $0 + $1.processCount },
                                serves: !workload.serverIDs.isEmpty, serverOnly: alone, parts: Array(parts))
         }
         let working = Set(workloads.flatMap(\.causeIDs))
@@ -93,12 +94,13 @@ extension Snapshot {
             default: kind = .process
             }
             items.append(RunningItem(id: cause.id, kind: kind, title: cause.title, line: line, footprint: cause.footprint,
-                                     cpuPercent: cause.cpuPercent, processes: cause.processCount, serves: false, serverOnly: false,
+                                     cpuPercent: cause.cpuPercent, watts: cause.watts, processes: cause.processCount, serves: false, serverOnly: false,
                                      parts: cause.parts))
         }
         return items.filter(filter.holds).sorted { one, other in
             switch sort {
             case .memory: (one.footprint, one.id) > (other.footprint, other.id)
+            case .watts: (one.watts, one.id) > (other.watts, other.id)
             case .cpu: (one.cpuPercent, one.id) > (other.cpuPercent, other.id)
             }
         }

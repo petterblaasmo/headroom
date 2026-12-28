@@ -10,69 +10,57 @@ struct JanitorView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Lun.space4) {
             topBar
-            if let report = model.diskReport {
-                summary(report)
-                AdviceRow(model: model)
-                AutoCleanRow(model: model)
-                if let failures = model.cleanResult?.failures, !failures.isEmpty {
-                    VStack(alignment: .leading, spacing: Lun.space1) {
-                        ForEach(failures.prefix(3)) { failure in
-                            Text("\(failure.title): \(failure.message ?? "couldn’t be removed")")
-                                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: Lun.space4) {
+                if let report = model.diskReport {
+                    AdviceRow(model: model)
+                    AutoCleanRow(model: model)
+                    if let failures = model.cleanResult?.failures, !failures.isEmpty {
+                        VStack(alignment: .leading, spacing: Lun.space1) {
+                            ForEach(failures.prefix(3)) { failure in
+                                Text("\(failure.title): \(failure.message ?? "couldn’t be removed")")
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
+                        .font(Lun.callout)
+                        .foregroundStyle(Lun.muted)
+                        .padding(.horizontal, Lun.space4)
                     }
-                    .font(Lun.callout)
-                    .foregroundStyle(Lun.muted)
-                    .padding(.horizontal, Lun.space4)
+                    BoundedScroll(maxHeight: 300) { lists(report, limit: rendering ? 3 : nil) }
+                    Foot(model: model)
+                } else {
+                    intro
                 }
-                BoundedScroll(maxHeight: 300) { lists(report, limit: rendering ? 3 : nil) }
-                Foot(model: model)
-            } else {
-                intro
             }
+            .padding(.horizontal, Lun.space2)
         }
     }
 
     private var topBar: some View {
-        HStack {
-            IconButton(symbol: "chevron.left", help: "Back") { model.page = .overview }
-            Spacer()
+        PageBar(model: model, title: title, line: line) {
             if let progress = model.scanProgress, model.diskReport != nil {
                 ProgressBar(fraction: Double(progress.done) / Double(max(progress.total, 1)))
                     .frame(width: 60)
-                    .padding(.trailing, Lun.space2)
             } else if model.diskReport != nil && model.cleaning == nil {
-                Button("Rescan") { model.scanDisk() }
-                    .buttonStyle(LunLinkStyle())
-                    .padding(.trailing, Lun.space2)
+                Button("Rescan") { model.scanDisk() }.buttonStyle(LunLinkStyle())
             }
         }
-        .padding(.horizontal, Lun.space2)
-        .padding(.top, Lun.space1)
     }
 
-    private func summary(_ report: DiskReport) -> some View {
-        VStack(alignment: .leading, spacing: Lun.space1) {
-            Text(report.bytes(.safe) > 0 ? "\(Format.bytes(report.bytes(.safe))) can go" : "Nothing to remove")
-                .lunTitle()
-            Text("\(Format.bytes(report.freeBytes)) free of \(Format.bytes(report.totalBytes)) · scanned \(report.scannedAt, format: .relative(presentation: .named))")
-                .font(Lun.callout)
-                .foregroundStyle(Lun.muted)
-                .monospacedDigit()
+    private var title: String {
+        guard let report = model.diskReport else { return "Find space you can get back" }
+        return report.bytes(.safe) > 0 ? "\(Format.bytes(report.bytes(.safe))) can go" : "Nothing to remove"
+    }
+
+    private var line: String {
+        guard let report = model.diskReport else {
+            return "Finished worktrees, old builds, Xcode leftovers and caches. Nothing goes until you say so."
         }
-        .padding(.horizontal, Lun.space4)
+        let when = Date.RelativeFormatStyle(presentation: .named, locale: Locale(identifier: "en_GB")).format(report.scannedAt)
+        return "\(Format.bytes(report.freeBytes)) free · scanned \(when)"
     }
 
     private var intro: some View {
         VStack(alignment: .leading, spacing: Lun.space4) {
-            VStack(alignment: .leading, spacing: Lun.space1) {
-                Text("Find space you can get back")
-                    .lunTitle()
-                Text("Finished worktrees, old builds, Xcode leftovers and caches. Nothing goes until you say so.")
-                    .font(Lun.callout)
-                    .foregroundStyle(Lun.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             if let progress = model.scanProgress {
                 VStack(alignment: .leading, spacing: Lun.space15) {
                     ProgressBar(fraction: Double(progress.done) / Double(max(progress.total, 1)))

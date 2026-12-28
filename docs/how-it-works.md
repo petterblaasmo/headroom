@@ -50,7 +50,7 @@ macOS does not tell an ordinary app what other users' processes draw, so its own
 
 ## When the Mac counts as slow
 
-A slowdown starts when, over the last minute, memory pressure was raised for at least half the samples, or swap traffic averaged 20 MB/s. It ends when neither holds. Slow minutes are stored, joined into moments, and shown on the Activity page with the reason Claude gave at the time.
+A slowdown starts when, over the last minute, memory pressure was raised for at least half the samples, or swap traffic averaged 20 MB/s. It ends when neither holds. Slow minutes are stored, joined into moments, and shown on the History page with the reason Claude gave at the time.
 
 ## Which dev servers and simulators count as unused
 
@@ -63,7 +63,7 @@ A slowdown starts when, over the last minute, memory pressure was raised for at 
 
 | Mode | When compilers are slowed |
 |---|---|
-| Balanced (default) | At 80 °C averaged over 30 s: the hungriest checkout first, another every 24 s while it stays hot. Back to full speed, one at a time, after a minute at 70 °C or less; that minute doubles, up to eight, when the heat comes straight back. Five minutes at most, since an agent gives a command only so long |
+| Balanced (default) | At 80 °C averaged over 30 s: the hungriest checkout first, another every 24 s while it stays hot. Back to full speed, one at a time, after a minute at 70 °C or less; that minute doubles, up to eight, when the heat comes straight back. Five minutes of each build at most, since an agent gives a command only so long; the next build in the checkout is slowed again |
 | Cool | Always |
 | Fast | Never |
 

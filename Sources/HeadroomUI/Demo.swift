@@ -57,8 +57,8 @@ public enum Demo {
             browser(268, "feat/offline-sync"), browser(272, "feat/offline-sync"),
             website,
             // Booted for a test run two days ago and never shut down.
-            Cause(id: "sim:DEMO", kind: .simulator, title: "iPhone 17 simulator", detail: "Notes open", anchorPID: 800,
-                  pids: Array(800...980), repo: nil, agentName: nil, appPath: nil, footprint: 3 * gb + gb / 10, cpuPercent: 2,
+            Cause(id: "sim:DEMO", kind: .simulator, title: "iPhone 17 simulator", detail: "Notes open", anchorPID: 10_800,
+                  pids: Array(10_800...10_980), repo: nil, agentName: nil, appPath: nil, footprint: 3 * gb + gb / 10, cpuPercent: 2,
                   diskWritePerSec: 0, age: 43 * 3_600, quietFor: 3 * 3_600),
             mail,
             Cause(id: "proc:WindowServer", kind: .system, title: "WindowServer", detail: "macOS", anchorPID: 168, pids: [168],
@@ -68,7 +68,48 @@ public enum Demo {
                                  path: "/System/Library/Frameworks/WebKit.framework/XPCServices/com.apple.WebKit.WebContent",
                                  responsiblePID: 900, footprint: gb, cpuPercent: 157, cpuTime: 123_400, age: 180_000)
         let findings = Detectors.findings(system: system, causes: causes, processes: [page])
-        return Snapshot(system: system, causes: causes, findings: findings, topProcesses: [page], workloads: workloads(causes))
+        return drawing(44, 84, fan: 0.5, Snapshot(system: system, causes: causes, findings: findings, topProcesses: [page],
+                                                  workloads: workloads(causes)))
+    }
+
+    /// Hands out watts by processor use, and leaves a fifth to macOS.
+    static func drawing(_ watts: Double, _ celsius: Double, fan: Double, _ snapshot: Snapshot) -> Snapshot {
+        var snapshot = snapshot
+        (snapshot.system.watts, snapshot.system.temperature, snapshot.system.fan) = (watts, celsius, fan)
+        let busy = snapshot.causes.filter { $0.kind != .system }.reduce(0) { $0 + $1.cpuPercent }
+        for index in snapshot.causes.indices where snapshot.causes[index].kind != .system {
+            snapshot.causes[index].watts = watts * 0.8 * snapshot.causes[index].cpuPercent / max(busy, 1)
+        }
+        snapshot.workloads = workloads(snapshot.causes)
+        return snapshot
+    }
+
+    /// Three agents compiling with memory to spare: nothing lags, but the fans are up.
+    public static func hotSnapshot(at date: Date = Date()) -> Snapshot {
+        var snapshot = snapshot(at: date)
+        snapshot.system.pressure = .normal
+        snapshot.system.usedMemory = 17 * gb
+        snapshot.system.swapInPerSec = 0
+        snapshot.system.swapOutPerSec = 0
+        snapshot.system.cpuUser = 0.78
+        snapshot.system.cpuSystem = 0.08
+        snapshot.causes.removeAll { $0.id == "build:400" || $0.id.hasSuffix("Mail.app") }
+        for (id, cpu) in [("build:100", 640.0), ("build:200", 390), ("build:300", 170)] {
+            if let index = snapshot.causes.firstIndex(where: { $0.id == id }) { snapshot.causes[index].cpuPercent = cpu }
+        }
+        snapshot.findings = Detectors.findings(system: snapshot.system, causes: snapshot.causes, processes: [])
+        return drawing(52, 86, fan: 0.62, snapshot)
+    }
+
+    /// An hour of power, ending at `watts`: two builds in a calm hour, or a climb that has not stopped.
+    static func hour(to watts: Double, end: Date = Date()) -> [PowerPoint] {
+        (0..<60).map { minute in
+            let left = Double(60 - minute)
+            let wobble = sin(Double(minute) * 1.7) * 1.6 + sin(Double(minute) * 0.6) * 1.2
+            let level = watts > 30 ? (left > 38 ? 16 : min(watts, 16 + (38 - left) * 2.6))
+                : (20...27).contains(minute) ? 34 : (41...44).contains(minute) ? 27 : watts
+            return PowerPoint(at: end.addingTimeInterval(-left * 60), watts: max(4, level + wobble))
+        }
     }
 
     /// What every Mac has besides: a handful of small apps, and helpers and system processes by the dozen.
@@ -120,9 +161,8 @@ public enum Demo {
         }
         snapshot.causes = [app("Xcode", 500, 4 * gb + gb * 3 / 5), app("Safari", 600, 2 * gb + gb * 3 / 5)]
             + snapshot.causes.filter { $0.kind != .build && $0.kind != .browser } + servers
-        snapshot.workloads = workloads(snapshot.causes)
         snapshot.findings = Detectors.findings(system: snapshot.system, causes: snapshot.causes, processes: [])
-        return snapshot
+        return drawing(11, 47, fan: 0, snapshot)
     }
 
     /// Two short slowdowns earlier today.
@@ -240,15 +280,24 @@ extension Demo {
 }
 
 extension AppModel {
-    /// Loads the demo snapshot instead of measuring the real machine: slowing down, or `calm` an hour later.
-    public func loadDemo(calm: Bool = false, paused: Bool = false, update: Bool = false) {
+    /// Loads the demo snapshot instead of measuring the real machine: short of memory, `hot` with memory
+    /// to spare, or `calm` an hour later.
+    public func loadDemo(calm: Bool = false, hot: Bool = false, paused: Bool = false, update: Bool = false) {
         updates = Updates(isAutomatic: true, setAutomatic: { _ in }, check: {}, restart: {})
         if update { updates?.waiting = .downloaded("1.3.0") }
         recordsHistory = false
         moments = Demo.moments()
         tally = Demo.tally
         activity = Demo.activity()
-        if calm {
+        hour = Demo.hour(to: calm ? 11 : hot ? 52 : 44)
+        heatToday = HeatDay(hour.map {
+            MinuteRow(minute: $0.at, memoryUsed: 0.6, swapUsedGB: 0, swapMBps: 0, cpuUser: 0.3, cpuKernel: 0.1, diskFreeGB: 98, diskIOMBps: 0,
+                      pressure: 0, builds: 0, findings: [], top: [], watts: $0.watts, temperature: $0.watts > 40 ? 85 : 55)
+        })
+        if hot {
+            for second in stride(from: -30.0, through: 0, by: 3) { apply(Demo.hotSnapshot(at: Date().addingTimeInterval(second))) }
+            slowed = heatSources.prefix(2).map { Cooling.Slowed(id: $0.id, title: $0.title, pids: [], since: Date().addingTimeInterval(-70)) }
+        } else if calm {
             apply(Demo.calmSnapshot())
         } else {
             for (_, stats) in Demo.history() {
@@ -266,7 +315,7 @@ extension AppModel {
                                      bytes: 3 * Demo.gb + Demo.gb * 4 / 5, since: Date().addingTimeInterval(-40))]
             }
         }
-        setDemoGate()
+        setDemoGate(empty: calm)
         let report = Demo.diskReport()
         let advice = Demo.cleanupAdvice(for: report)
         setDemoDisk(report, advice: advice, selection: Set(advice.picks.map(\.id)))

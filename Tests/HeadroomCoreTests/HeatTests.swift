@@ -32,6 +32,29 @@ import Testing
         #expect(self.snapshot(watts: 5, build: 11).unnamedWatts == 0)
     }
 
+    @Test func sourcesAreAveragedOverSeveralSamples() {
+        let sources = HeatSource.averaged([snapshot(watts: 40, build: 11), snapshot(watts: 40, build: 3)])
+        #expect(sources.map(\.title) == ["app · feat/x", "Mail"])
+        #expect(sources.map(\.watts) == [8, 2])
+        #expect(HeatSource.averaged([]).isEmpty)
+        #expect(snapshot(watts: 40, build: 11).running(by: .watts).map(\.title) == ["app · feat/x", "mds", "Mail"])
+    }
+
+    @Test func aDayIsJudgedByItsAverageAndItsHotMinutes() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func row(_ watts: Double?, _ celsius: Double?) throws -> MinuteRow {
+            var row = try #require(MinuteRow(minute: start, snapshots: [snapshot(watts: watts, build: 1)]))
+            row.temperature = celsius
+            return row
+        }
+        let day = try #require(HeatDay([row(60, 91), row(40, 80), row(20, 60), row(nil, nil)]))
+        #expect(day.averageWatts == 40)
+        #expect(day.hotSeconds == 120)
+        #expect(day.minutes == 3)
+        #expect(day.line == "40 W on average · hot for 2 min")
+        #expect(try HeatDay([row(nil, nil)]) == nil)
+    }
+
     @Test func aMinuteKeepsItsAverageHeatAndWhoMadeIt() throws {
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         let row = try #require(MinuteRow(minute: start, snapshots: [snapshot(watts: 40, build: 11, app: 0.5), snapshot(watts: 60, build: 0, app: 0.5)]))

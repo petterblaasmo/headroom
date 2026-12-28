@@ -9,7 +9,7 @@
 
 <p align="center">
   <b>An activity monitor for Macs that run coding agents, with the tools to fix what it finds.</b><br>
-  It says why the Mac is slow, shows who holds the memory, and keeps parallel agents from swamping it.
+  It says who makes the Mac hot or slow, cools it down by itself, and keeps parallel agents from swamping it.
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/now-light.png" width="340" alt="The menu while the Mac is short of memory, light">
+  <img src="docs/images/now-light.png" width="340" alt="The menu while the Mac is hot, light">
   <img src="docs/images/now-dark.png" width="340" alt="The same menu, dark">
 </p>
 
@@ -33,6 +33,7 @@ Headroom answers the questions that view leaves open:
 | Question | Where Headroom answers it |
 |---|---|
 | Why is it slow right now? | One sentence at the top of the menu, written by Claude from live figures |
+| Why is it hot? | The last hour's power, and the watts of each agent, app and simulator |
 | Who holds the memory? | Agents by checkout and branch, simulators by device, apps, dev servers |
 | What can I do about it? | A short list with one button each, biggest gain first |
 | Can it not get this bad again? | A build gate makes agents' heavy builds take turns |
@@ -45,9 +46,9 @@ Headroom answers the questions that view leaves open:
 
 ### See
 
-- **Three figures**: memory, swap and processor, with the full picture one tap away.
-- **Who holds the memory**, in five rows. An agent's session, its builds and its test browsers count as one thing, named after the checkout it works in.
-- **Everything running**, sortable by memory or processor. Open a row to see its heaviest processes.
+- **How the Mac is doing** in a sentence, with the last hour's power under it. The rest shows up only when something is wrong.
+- **Who makes the heat**, or holds the memory. An agent's session, its builds and its test browsers count as one thing, named after the checkout it works in.
+- **Everything running**, sortable by power, processor or memory. Open a row to see its heaviest processes.
 - **A booted iOS simulator is one row**, not 200 processes.
 - **Dev servers** with their port, uptime and whether any page is connected.
 
@@ -56,7 +57,8 @@ Headroom answers the questions that view leaves open:
 
 ### Fix
 
-- **Worth doing**: unused simulators, idle dev servers and apps that have grown large, each with the memory it gives back.
+- **Cool, Balanced or Fast**: agents' builds run gently while the Mac is hot, always or never.
+- **Things to tidy up**: unused simulators, idle dev servers and apps that have grown large, each with the memory it gives back.
 - **Pause** an agent's builds without losing the agent's session, and resume them later.
 - **End** a dev server nobody has open, **shut down** a simulator, **quit** or **restart** an app.
 - **Free disk space**: finished worktrees, stale build folders, Xcode leftovers and caches, with rules for what is never touched.
@@ -68,25 +70,25 @@ Headroom answers the questions that view leaves open:
 
 <p align="center">
   <img src="docs/images/processes-light.png" width="270" alt="The list of everything running">
-  <img src="docs/images/activity-light.png" width="270" alt="Everything Headroom did by itself, with reasons">
-  <img src="docs/images/system-light.png" width="270" alt="Memory, processor and disk in full">
+  <img src="docs/images/history-light.png" width="270" alt="Everything Headroom did by itself, with reasons">
+  <img src="docs/images/settings-light.png" width="270" alt="What Headroom may do by itself">
 </p>
 
 ### What it does by itself
 
-Everything automatic is listed on the Rules page, can be switched off, and is written to the Activity page with its reason.
+Everything automatic is listed under Settings, can be switched off, and is written to History with its reason.
 
 | Rule | Default | What happens |
 |---|---|---|
-| Make builds take turns | on, 2 at once | An agent's heavy build waits until a slot is free, at most 8 minutes |
-| Pause work when memory runs short | on | The heaviest builds and test browsers are frozen, then resumed when there is room, after 5 minutes at most. Work no T3 Code agent is waiting on goes first |
-| End servers nobody uses | off | Dev servers with nothing connected for 2 hours are ended, or after 10 minutes once every T3 Code thread in the checkout is settled. Never while a thread there is working |
+| Take turns | on, 2 at once | An agent's heavy build waits until a slot is free, at most 8 minutes |
+| Pause work when memory is short | on | The heaviest builds and test browsers are frozen, then resumed when there is room, after 5 minutes at most. Work no T3 Code agent is waiting on goes first |
+| End unused dev servers | off | Dev servers with nothing connected for 2 hours are ended, or after 10 minutes once every T3 Code thread in the checkout is settled. Never while a thread there is working |
 | When the Mac is hot | Balanced | Agents' compilers run at background priority until it has cooled, for five minutes of each build at most. Cool always does, Fast never |
-| Shut down simulators nobody uses | off | Simulators unused for 4 hours are shut down, or for 30 minutes while no T3 Code thread is working anywhere |
-| Clean up every day | off | Removes what a fresh disk scan marks safe |
+| Shut down unused simulators | off | Simulators unused for 4 hours are shut down, or for 30 minutes while no T3 Code thread is working anywhere |
+| Clean up the disk every day | off | Removes what a fresh disk scan marks safe |
 | Stay up to date | on | A new version is fetched, verified and installed while the menu is closed and nothing is going on |
 
-A project on the "Left alone" list is never held, paused or ended. More in [docs/automation.md](docs/automation.md).
+A project on the "Left alone" list is never held, slowed, paused or ended. More in [docs/automation.md](docs/automation.md).
 
 ## Install
 
@@ -98,7 +100,7 @@ Headroom lives in the menu bar as an H whose crossbar rises as memory fills, and
 # the command line tool
 mkdir -p ~/.local/bin && ln -sf /Applications/Headroom.app/Contents/Helpers/headroom ~/.local/bin/headroom
 
-# the build gate for Claude Code (also under Rules in the menu)
+# the build gate for Claude Code (also under Settings in the menu)
 headroom install-hook
 ```
 
@@ -133,6 +135,7 @@ defaults delete com.petterblaasmo.headroom
 | `headroom explain` | Claude's diagnosis and suggested actions |
 | `headroom ask "why was it slow at two?"` | An answer from the recorded history |
 | `headroom history [--hours N]` | The minute history and its slow moments |
+| `headroom heat [--days N]` | Average watts and time spent hot, day by day |
 | `headroom disk [--advise]` | Scan for space to free, optionally with Claude's picks |
 | `headroom clean PATH… \| --safe [--yes]` | Remove items from the last scan (a dry run without `--yes`) |
 | `headroom gate-status` | Build slots, reservations and waiting agents |

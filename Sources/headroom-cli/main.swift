@@ -19,6 +19,7 @@ usage: headroom <command>
   clean PATH|ID… [--yes]   Remove items from the last disk scan (dry run without --yes)
   clean --safe [--yes]     Remove everything the last scan marked safe
   ask QUESTION             Ask Claude about this Mac, using the recorded history
+  heat [--days N]          Average watts and time spent hot, day by day (default: 14)
   history [--hours N]      Show the minute history the app has recorded (default: 1 hour)
 """
 
@@ -441,6 +442,23 @@ func history(hours: Double) {
     }
 }
 
+func heat(days: Int) {
+    let calendar = Calendar.current
+    let history = History()
+    let day = DateFormatter()
+    day.locale = Locale(identifier: "en_GB")
+    day.dateFormat = "EEE d MMM"
+    var printed = false
+    for offset in stride(from: max(1, days) - 1, through: 0, by: -1) {
+        let start = calendar.startOfDay(for: calendar.date(byAdding: .day, value: -offset, to: Date()) ?? Date())
+        let end = calendar.date(byAdding: .day, value: 1, to: start) ?? Date()
+        guard let heat = HeatDay(history?.rows(since: start, until: end) ?? []) else { continue }
+        print("\(day.string(from: start).padding(toLength: 11, withPad: " ", startingAt: 0)) \(heat.line) · \(Format.minutes(Double(heat.minutes) * 60)) measured")
+        printed = true
+    }
+    if !printed { print("No heat measured yet. The menu bar app records it once a minute while it runs.") }
+}
+
 let arguments = Array(CommandLine.arguments.dropFirst())
 switch arguments.first {
 case "status":
@@ -475,6 +493,8 @@ case "clean":
     clean(Array(arguments.dropFirst()))
 case "ask":
     await ask(arguments.dropFirst().joined(separator: " ").trimmingCharacters(in: .whitespaces))
+case "heat":
+    heat(days: option("--days", in: arguments).flatMap(Int.init) ?? 14)
 case "history":
     history(hours: option("--hours", in: arguments).flatMap(Double.init) ?? 1)
 case "measure":

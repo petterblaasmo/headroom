@@ -54,25 +54,3 @@ private func repo(_ name: String) -> RepoInfo { RepoInfo(root: "/w/\(name)", pro
     ])
     #expect(all.suggestions().isEmpty)
 }
-
-@Test func memoryIsCountedInAFewGroupsAndEverythingElse() {
-    let app = repo("my-app")
-    let all = snapshot([
-        cause("agent:10", .agent, "Claude agent", gb, repo: app, agent: 10, pid: 10),
-        cause("build:11", .build, "Swift build", 4 * gb, repo: app, agent: 10, pid: 11),
-        cause("agent:12", .agent, "Claude agent", gb, repo: repo("other"), agent: 12, pid: 12),
-        cause("server:/w/site", .server, "Dev server", gb / 2, repo: repo("site"), pid: 20),
-        cause("sim:A", .simulator, "iPhone simulator", 3 * gb),
-        cause("sim:B", .simulator, "iPad simulator", 2 * gb),
-        cause("app:/Applications/Draw.app", .app, "Draw", 7 * gb),
-        cause("app:/Applications/Notes.app", .app, "Notes", gb),
-        cause("proc:helper", .other, "helper", gb / 2),
-        cause("proc:WindowServer", .system, "WindowServer", gb),
-    ], used: 23 * gb)
-    let groups = all.memoryGroups(limit: 3)
-    #expect(groups.map(\.title) == ["Draw", "2 agents and their builds", "2 iOS simulators", "3 smaller, and macOS"])
-    #expect(groups.map(\.bytes) == [7 * gb, 6 * gb, 5 * gb, 5 * gb])
-    #expect(groups.map(\.filter) == [.apps, .agents, .apps, .all])
-    // Twenty-one gigabytes are claimed and twenty-three in use: the rest holds the two the kernel has.
-    #expect(groups.reduce(0) { $0 + $1.bytes } == 23 * gb)
-}

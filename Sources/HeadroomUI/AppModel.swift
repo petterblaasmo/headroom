@@ -70,7 +70,7 @@ public final class AppModel {
     public private(set) var gateState = BuildGate.State()
     public private(set) var hookInstalled = false
 
-    public enum Page: Sendable { case overview, processes, activity, system, rules, disk, ask }
+    public enum Page: Sendable { case overview, processes, activity, rules, disk, ask }
     public var page = Page.overview
     /// The list of everything running: which rows, in what order, and the one that is open.
     public var runningFilter = RunningFilter.all
@@ -106,6 +106,12 @@ public final class AppModel {
     // Slowdowns; the logic is in AppModel+Slowdowns.swift.
     /// When the current slowdown began, or nil while the Mac keeps up.
     public internal(set) var slowSince: Date?
+    /// When the Mac became hot, or nil while it is not.
+    public internal(set) var hotSince: Date?
+    /// Watts minute by minute over the last hour, oldest first.
+    public internal(set) var hour: [PowerPoint] = []
+    /// How hot today has been.
+    public internal(set) var heatToday: HeatDay?
     /// Today's slow moments, oldest first.
     public internal(set) var moments: [SlowMoment] = []
     /// What Headroom did today: builds held, pauses, disk freed.
@@ -220,6 +226,7 @@ public final class AppModel {
             }
         }
         trackSlowdown(next)
+        trackHeat(next)
         considerAutoExplain(next)
         considerDiskScan(next)
         considerAutoClean()
@@ -274,8 +281,9 @@ public final class AppModel {
     }
 
     /// For screenshots and previews.
-    func setDemoGate() {
+    func setDemoGate(empty: Bool = false) {
         hookInstalled = true
+        guard !empty else { return gateState = BuildGate.State() }
         gateState = BuildGate.State(waiting: [
             BuildGate.Ticket(pid: 1, since: Date().addingTimeInterval(-190), cwd: "/w/feat/export", command: "swift build",
                              build: "swift build", title: "my-app · feat/export", reason: "2 of 2 build slots are in use"),

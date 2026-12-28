@@ -20,12 +20,13 @@ The app can draw its menu to a PNG without opening a window. `--demo` uses made-
 ```sh
 APP="$(swift build --show-bin-path)/HeadroomApp"
 "$APP" --render now.png --demo                    # short of memory
+"$APP" --render hot.png --demo --hot               # hot, with builds slowed
 "$APP" --render calm.png --demo --calm --dark     # calm, dark
 "$APP" --render update.png --demo --calm --update # a new version is ready
 "$APP" --render list.png --demo --page processes --filter apps --open
 ```
 
-Pages: `processes`, `activity`, `system`, `rules`, `disk`, `ask`.
+Pages: `processes`, `activity` (History), `rules` (Settings), `disk`, `ask`.
 
 ## The icon
 
@@ -37,7 +38,7 @@ An H: the crossbar is how full the memory is, and the space above it is the head
 |---|---|
 | A new kind of thing to recognise | `Attribution.swift`, with a process tree in `AttributionTests.swift` |
 | A new rule for what is wrong | `Detectors.swift` |
-| Something Headroom does by itself | A setting in `Settings.swift`, a row on the Rules page, and an event on the Activity page. Nothing automatic without all three. |
+| Something Headroom does by itself | A setting in `Settings.swift`, a row on the Settings page, and an event on the History page. Nothing automatic without all three. |
 | A new command for agents' builds to wait on | `BuildGate.heavyPatterns` |
 
 ## Conventions
