@@ -7,6 +7,8 @@ public struct Suggestion: Sendable, Identifiable, Equatable {
         case simulator
         /// End dev servers nothing is connected to.
         case servers
+        /// Close test browsers nothing happens in any more.
+        case browsers
         /// Restart an app that has grown large over days.
         case app
     }
@@ -52,6 +54,13 @@ extension Snapshot {
                                    title: idle.count == 1 ? "Idle dev server" : "\(idle.count) idle dev servers",
                                    line: idle.count == 1 ? "Unused for \(quiet) · \(first.title)" : "Nothing connected for \(quiet)",
                                    bytes: bytes, subjects: idle.map(\.id)))
+        }
+        let browsers = unusedBrowsers()
+        if !browsers.isEmpty {
+            sure.append(Suggestion(id: "browsers", kind: .browsers,
+                                   title: browsers.count == 1 ? "Unused test browser" : "\(browsers.count) unused test browsers",
+                                   line: "Nothing done \(browsers.count == 1 ? "in it" : "in them") for \(Format.minutes(browsers.map(\.quietFor).min() ?? 0))",
+                                   bytes: browsers.reduce(0) { $0 + $1.footprint }, subjects: browsers.map(\.id)))
         }
         let large = UInt64(Double(system.physicalMemory) * Self.largeAppShare)
         let apps = causes.filter {

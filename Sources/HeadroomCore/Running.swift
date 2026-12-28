@@ -74,7 +74,7 @@ extension Snapshot {
             let causes = workload.causeIDs.compactMap(cause)
             let parts = causes.flatMap(\.parts).sorted { ($0.footprint, $0.pid) > ($1.footprint, $1.pid) }.prefix(6)
             // A checkout with nothing but servers is listed by what they are doing; an agent's by what it runs.
-            let alone = workload.agentIDs.isEmpty && workload.buildIDs.isEmpty && !workload.serverIDs.isEmpty
+            let alone = workload.agentIDs.isEmpty && workload.buildIDs.isEmpty && workload.checkIDs.isEmpty && !workload.serverIDs.isEmpty
             return RunningItem(id: workload.id, kind: .work, title: workload.title,
                                line: alone ? workload.serverLine : workload.summary(), footprint: workload.footprint,
                                cpuPercent: workload.cpuPercent, processes: causes.reduce(0) { $0 + $1.processCount },

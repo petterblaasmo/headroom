@@ -22,11 +22,16 @@ struct RulesView: View {
                 }
                 if model.settings.gateEnabled {
                     Hairline().padding(.horizontal, Lun.space4)
-                    rule("At once", "How many may run side by side.") {
+                    rule("Builds at once", "How many may run side by side.") {
                         Choice(value: $model.settings.maxConcurrentBuilds, options: Array(1...6)) { "\($0)" }
                     }
                     Hairline().padding(.horizontal, Lun.space4)
-                    rule("Longest wait", "After this the agent is told to try again later.") {
+                    rule("Test runs at once", "Whole-project tests and type checks, in a line of their own.") {
+                        Choice(value: Binding { model.settings.checksAtOnce } set: { model.settings.maxConcurrentChecks = $0 },
+                               options: Array(1...6)) { "\($0)" }
+                    }
+                    Hairline().padding(.horizontal, Lun.space4)
+                    rule("Longest wait", "Two minutes at most for test runs. After it, they run if memory keeps up.") {
                         Choice(value: $model.settings.maxWaitSeconds, options: [60, 120, 240, 480]) { Format.duration(Double($0)) }
                     }
                     if !model.hookInstalled {

@@ -166,6 +166,8 @@ public struct RepoInfo: Codable, Sendable, Hashable {
 
 public enum CauseKind: String, Codable, Sendable {
     case build, languageServer, agent, app, system, other
+    /// A test run or a type check: `jest`, `vitest`, `playwright test`, `tsc`. Short, frequent and on every core.
+    case check
     /// A headless browser driven by tests or screenshots (Playwright, Puppeteer).
     case browser
     /// Dev servers and other scripts running in a checkout.
@@ -205,16 +207,20 @@ public struct Cause: Codable, Sendable, Identifiable, Hashable {
     /// Its heaviest processes, heaviest first.
     public var parts: [ProcessPart]
     /// For a simulator: seconds since an app in it last did anything, for as long as this monitor has watched.
+    /// For a test browser: since it last did anything itself.
     public var quietFor: TimeInterval
     /// Watts its processes drew on the processor together.
     public var watts: Double
     /// For a build: the processes that only compile, which may be slowed. A test run keeps its tests out of it.
     public var compilingPIDs: [Int32]
+    /// For a test run: it is for named files only.
+    public var isNarrow: Bool
 
     public init(id: String, kind: CauseKind, title: String, detail: String, anchorPID: Int32, pids: [Int32], repo: RepoInfo?, agentName: String?, appPath: String?, footprint: UInt64, cpuPercent: Double, diskWritePerSec: Double,
                 agentPID: Int32? = nil, directory: String? = nil, taskPIDs: [Int32] = [], ports: [Int] = [], clients: Int = 0, age: TimeInterval = 0, quietFor: TimeInterval = 0,
-                parts: [ProcessPart] = [], watts: Double = 0, compilingPIDs: [Int32] = []) {
+                parts: [ProcessPart] = [], watts: Double = 0, compilingPIDs: [Int32] = [], isNarrow: Bool = false) {
         self.parts = parts
+        self.isNarrow = isNarrow
         self.compilingPIDs = compilingPIDs
         self.watts = watts
         self.quietFor = quietFor
@@ -312,9 +318,17 @@ public struct Snapshot: Codable, Sendable {
 
     public var severity: Severity { findings.map(\.severity).max() ?? .ok }
     public var builds: [Cause] { causes.filter { $0.kind == .build } }
+    /// The test runs and type checks over a whole project; one for a single file takes no slot.
+    public var checks: [Cause] { causes.filter { $0.kind == .check && !$0.isNarrow } }
 
     public func cause(_ id: String) -> Cause? { causes.first { $0.id == id } }
     public func workload(_ id: String) -> Workload? { workloads.first { $0.id == id } }
+
+    /// Test browsers nothing has happened in for at least `after` seconds, with no test run beside them.
+    public func unusedBrowsers(after: TimeInterval = TestBrowsers.unusedAfter) -> [Cause] {
+        let testing = Set(workloads.filter { !$0.checkIDs.isEmpty || !$0.buildIDs.isEmpty }.flatMap(\.browserIDs))
+        return causes.filter { $0.kind == .browser && $0.quietFor >= after && !testing.contains($0.id) }
+    }
 
     public var simulators: [Cause] { causes.filter { $0.kind == .simulator } }
     /// The simulators no app has done anything in for at least `after` seconds.

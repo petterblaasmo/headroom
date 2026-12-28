@@ -26,6 +26,7 @@ libproc sample ──► Attribution ──► Causes ──► Workloads ──
    |---|---|
    | Build | A build driver (`swift-build`, `xcodebuild`, `cargo`, `next build`…) or a compiler above it |
    | Language server | `sourcekit-lsp`, `tsserver`, `rust-analyzer`… |
+   | Test run | `jest`, `vitest`, `playwright test` or `tsc`, and their workers |
    | Test browser | A headless Chrome, or anything from Playwright's or Puppeteer's folders |
    | Dev server | `next dev`, `vite`, `npm run dev` and what they fork, one per checkout |
    | Agent | `claude`, `codex`, `gemini`, `aider`… and the shells it runs |
@@ -69,6 +70,10 @@ A slowdown starts when, over the last minute, memory pressure was raised for at 
 Test runs keep their speed, because they fail on time limits of their own; only the compilers in them are slowed. So does a build a person started in their main checkout. On a Mac whose temperature cannot be read, Balanced does nothing.
 
 The slowed process ids are kept in `slowed.json` while they are slowed, and the next launch puts back whatever a crash left behind.
+
+## Unused test browsers
+
+A headless browser that has used less than 1 % of a core for ten minutes, with no test run or build in the same checkout, is offered to be closed. It is never closed by itself, since an agent may hold one open to come back to.
 
 ## Making room
 

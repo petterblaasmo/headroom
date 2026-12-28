@@ -177,7 +177,7 @@ extension Snapshot {
     /// The builds in a workload that an agent has a hand in. What a person started themselves, in their own
     /// checkout, runs at the speed they expect.
     private func agentBuilds(_ workload: Workload) -> [Cause] {
-        workload.buildIDs.compactMap(cause).filter {
+        (workload.buildIDs + workload.checkIDs).compactMap(cause).filter {
             $0.agentName != nil || !workload.agentIDs.isEmpty || $0.repo?.isWorktree == true
         }
     }
