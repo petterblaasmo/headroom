@@ -21,7 +21,7 @@ The settings live in `~/Library/Application Support/Headroom/settings.json`. The
 
 ## What each rule will not do
 
-- **Slowing builds** never touches tests, an agent, a dev server or a build you started in your main checkout, and in Balanced lets go after five minutes.
+- **Slowing builds** never touches tests, an agent, a dev server or a build you started in your main checkout, and in Balanced lets a build finish at full speed after five minutes.
 - **Pausing** never touches an agent, only what it runs, and never a dev server unless you press Pause yourself.
 - **Pausing** asks T3 Code first, through `t3 thread list`, which agents are in the middle of a turn. Their builds are paused only when nothing else big enough is left; the Activity page says so when that happens. Without `t3`, every agent counts as idle, as before. Headroom asks the agents nothing, since a busy thread reads a message only once its turn is over.
 - **Ending servers** only applies to servers whose ports Headroom can see, and never while a T3 Code thread in that checkout is working. With no agent in the checkout it waits the rule's time; once every T3 Code thread there is settled, 10 minutes with nothing connected is enough.

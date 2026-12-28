@@ -34,9 +34,10 @@ public struct Cooling: Sendable {
         public var longestCalm: TimeInterval = 480
         /// The wait before slowing one more, to see what the last one did.
         public var nextAfter: TimeInterval = 24
-        /// In Balanced nothing stays slowed longer than this: an agent gives a command only so many minutes.
+        /// In Balanced no build stays slowed longer than this: an agent gives a command only so many minutes.
+        /// After it that build finishes at full speed, and the next one in the checkout is slowed as usual.
         public var longestSlow: TimeInterval = 300
-        /// How long work is left at full speed after that, or after a person asked for it.
+        /// How long work is left at full speed after a person asked for it.
         public var spareFor: TimeInterval = 600
         /// Work drawing less than this is not what makes the Mac hot.
         public var minimumWatts = 2.0
@@ -85,6 +86,8 @@ public struct Cooling: Sendable {
     private var lastEased: Date?
     private var relapses = 0
     private var spared: [String: Date] = [:]
+    /// Builds that have been slowed for as long as they may be.
+    private var finishing: Set<String> = []
 
     public init(tuning: Tuning = Tuning()) {
         self.tuning = tuning
@@ -101,14 +104,16 @@ public struct Cooling: Sendable {
         if let celsius = snapshot.system.temperature { samples.append((now, celsius)) }
         samples.removeAll { now.timeIntervalSince($0.at) > tuning.longestCalm + 60 }
         spared = spared.filter { $0.value > now }
+        finishing = mode == .balanced ? finishing.filter { snapshot.cause($0) != nil } : []
 
         var steps: [Step] = []
         for one in slowed {
-            if snapshot.workload(one.id).map({ snapshot.compiling($0).isEmpty }) ?? true {
+            let workload = snapshot.workload(one.id)
+            if workload.map({ compiling($0, in: snapshot).isEmpty }) ?? true {
                 steps.append(.restore(one, .gone))
             } else if mode == .balanced, now.timeIntervalSince(one.since) >= tuning.longestSlow {
                 steps.append(.restore(one, .tooLong))
-                spared[one.id] = now.addingTimeInterval(tuning.spareFor)
+                finishing.formUnion(workload.map(snapshot.agentBuilds)?.map(\.id) ?? [])
             }
         }
         let released = Set(steps.compactMap { step -> String? in
@@ -118,9 +123,9 @@ public struct Cooling: Sendable {
         slowed.removeAll { released.contains($0.id) }
 
         let taken = Set(slowed.map(\.id)).union(released).union(handsOff).union(spared.keys)
-        let candidates = mode == .fast ? [] : snapshot.workloads.filter { !taken.contains($0.id) && !snapshot.compiling($0).isEmpty }
+        let candidates = mode == .fast ? [] : snapshot.workloads.filter { !taken.contains($0.id) && !compiling($0, in: snapshot).isEmpty }
         func slow(_ workload: Workload, at celsius: Double?) {
-            let one = Slowed(id: workload.id, title: workload.title, pids: snapshot.compiling(workload), since: now, temperature: celsius)
+            let one = Slowed(id: workload.id, title: workload.title, pids: compiling(workload, in: snapshot), since: now, temperature: celsius)
             slowed.append(one)
             steps.append(.slow(one))
         }
@@ -153,6 +158,16 @@ public struct Cooling: Sendable {
         return steps
     }
 
+    /// The compilers that may be slowed in a workload now: not those of a build that is left to finish.
+    public func compiling(_ workload: Workload, in snapshot: Snapshot) -> [Int32] {
+        snapshot.compiling(workload, except: finishing)
+    }
+
+    /// Whether what is left at full speed in a workload is so because it has been slowed for long enough.
+    public func isFinishing(_ workload: Workload, in snapshot: Snapshot) -> Bool {
+        !snapshot.compiling(workload).isEmpty && compiling(workload, in: snapshot).isEmpty
+    }
+
     /// A person asked for full speed: it is left alone for a while.
     public mutating func letGo(_ id: String, now: Date) {
         slowed.removeAll { $0.id == id }
@@ -176,15 +191,15 @@ public struct Cooling: Sendable {
 extension Snapshot {
     /// The builds in a workload that an agent has a hand in. What a person started themselves, in their own
     /// checkout, runs at the speed they expect.
-    private func agentBuilds(_ workload: Workload) -> [Cause] {
+    func agentBuilds(_ workload: Workload) -> [Cause] {
         workload.buildIDs.compactMap(cause).filter {
             $0.agentName != nil || !workload.agentIDs.isEmpty || $0.repo?.isWorktree == true
         }
     }
 
     /// The compilers to slow in a workload: never its tests, its agent or its servers.
-    public func compiling(_ workload: Workload) -> [Int32] {
-        Set(agentBuilds(workload).flatMap(\.compilingPIDs)).sorted()
+    public func compiling(_ workload: Workload, except finishing: Set<String> = []) -> [Int32] {
+        Set(agentBuilds(workload).filter { !finishing.contains($0.id) }.flatMap(\.compilingPIDs)).sorted()
     }
 
     func compilingWatts(_ workload: Workload) -> Double { agentBuilds(workload).reduce(0) { $0 + $1.watts } }

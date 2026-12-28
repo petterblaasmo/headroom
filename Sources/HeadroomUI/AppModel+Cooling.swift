@@ -19,7 +19,7 @@ extension AppModel {
         // Also whatever joined since the last sample: a new build in a checkout that is already slowed.
         for one in cooling.slowed {
             guard let workload = next.workload(one.id) else { continue }
-            let fresh = Set(next.compiling(workload)).subtracting(slowedPIDs[one.id] ?? [])
+            let fresh = Set(cooling.compiling(workload, in: next)).subtracting(slowedPIDs[one.id] ?? [])
             guard !fresh.isEmpty else { continue }
             ProcessControl.slow(Array(fresh))
             slowedPIDs[one.id, default: []].formUnion(fresh)
@@ -44,7 +44,7 @@ extension AppModel {
 
     private func restore(_ one: Cooling.Slowed, in snapshot: Snapshot?, at now: Date, why: Cooling.Why?, wait: Bool = false) {
         // What the slowed ones started since is slowed too, though it was never asked for by name.
-        let current = snapshot.flatMap { next in next.workload(one.id).map(next.compiling) } ?? []
+        let current = snapshot.flatMap { next in next.workload(one.id).map { next.compiling($0) } } ?? []
         ProcessControl.fullSpeed(Array((slowedPIDs[one.id] ?? []).union(current)))
         slowedPIDs[one.id] = nil
         guard recordsHistory, let history else { return }
