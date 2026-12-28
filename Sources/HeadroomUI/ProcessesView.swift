@@ -1,7 +1,14 @@
 import HeadroomCore
 import SwiftUI
 
-/// Everything running on the Mac as the rows a person would name, by memory or by processor. A row opens
+/// How wide the figures of the list are, in its head, its rows and inside them.
+private enum Columns {
+    static let watts: CGFloat = 48
+    static let cpu: CGFloat = 42
+    static let memory: CGFloat = 54
+}
+
+/// Everything running on the Mac as the rows a person would name, by power, processor or memory. A row opens
 /// to show what it is made of and what can be done about it.
 struct ProcessesView: View {
     @Bindable var model: AppModel
@@ -13,14 +20,8 @@ struct ProcessesView: View {
             let items = snapshot.running(model.runningFilter, by: model.runningSort)
             let idle = snapshot.workloads.filter { !$0.leftoverIDs.isEmpty }
             VStack(alignment: .leading, spacing: Lun.space3) {
-                VStack(alignment: .leading, spacing: Lun.space1) {
-                    Text("Running now").lunTitle()
-                    Text("\(all.count) things in \(all.reduce(0) { $0 + $1.processes }) processes")
-                        .font(Lun.callout)
-                        .foregroundStyle(Lun.muted)
-                        .monospacedDigit()
-                }
-                .padding(.horizontal, Lun.space4)
+                PageBar(model: model, title: "Running now",
+                        line: "\(all.count) things in \(all.reduce(0) { $0 + $1.processes }) processes")
                 HStack(spacing: Lun.space1) {
                     ForEach(RunningFilter.allCases, id: \.self) { filter in
                         let chosen = model.runningFilter == filter
@@ -42,13 +43,14 @@ struct ProcessesView: View {
                             .buttonStyle(LunLinkStyle())
                     }
                 }
-                .padding(.horizontal, Lun.space2)
+                .padding(.horizontal, Lun.space4)
                 VStack(spacing: 0) {
                     HStack(spacing: Lun.space2) {
                         Text(items.count == 1 ? "1 row" : "\(items.count) rows")
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        sort("Processor", .cpu).frame(width: 58, alignment: .trailing)
-                        sort("Memory", .memory).frame(width: 58, alignment: .trailing)
+                        if snapshot.system.watts != nil { sort("Power", .watts).frame(width: Columns.watts, alignment: .trailing) }
+                        sort("CPU", .cpu).frame(width: Columns.cpu, alignment: .trailing)
+                        sort("Memory", .memory).frame(width: Columns.memory, alignment: .trailing)
                         Color.clear.frame(width: 10, height: 1)
                     }
                     .font(Lun.subheadline)
@@ -73,6 +75,7 @@ struct ProcessesView: View {
                     }
                 }
                 .lunCard()
+                .padding(.horizontal, Lun.space2)
             }
         } else {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 120)
@@ -86,6 +89,7 @@ struct ProcessesView: View {
             Text(chosen ? "\(name) ↓" : name)
                 .fontWeight(chosen ? .medium : .regular)
                 .foregroundStyle(chosen ? Lun.ink : Lun.muted)
+                .fixedSize()
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -116,8 +120,12 @@ private struct RunningRow: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(Format.cpu(item.cpuPercent)).frame(width: 58, alignment: .trailing)
-                    Text(Format.bytes(item.footprint)).frame(width: 58, alignment: .trailing)
+                    if snapshot.system.watts != nil {
+                        // macOS does not say what its own processes draw.
+                        Text(item.watts >= 0.05 ? Format.watts(item.watts) : "–").frame(width: Columns.watts, alignment: .trailing)
+                    }
+                    Text(Format.cpu(item.cpuPercent)).frame(width: Columns.cpu, alignment: .trailing)
+                    Text(Format.bytes(item.footprint)).frame(width: Columns.memory, alignment: .trailing)
                     Image(systemName: open ? "chevron.down" : "chevron.right")
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(Lun.faint)
@@ -151,8 +159,8 @@ private struct RunningRow: View {
             ForEach(item.parts) { part in
                 HStack(spacing: Lun.space2) {
                     FadingLine(text: part.name, font: Lun.callout, color: Lun.muted)
-                    Text(Format.cpu(part.cpuPercent)).frame(width: 58, alignment: .trailing)
-                    Text(Format.bytes(part.footprint)).frame(width: 58, alignment: .trailing)
+                    Text(Format.cpu(part.cpuPercent)).frame(width: Columns.cpu, alignment: .trailing)
+                    Text(Format.bytes(part.footprint)).frame(width: Columns.memory, alignment: .trailing)
                     Color.clear.frame(width: 10, height: 1)
                 }
                 .font(Lun.callout)

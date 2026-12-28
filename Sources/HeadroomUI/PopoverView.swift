@@ -1,11 +1,9 @@
 import AppKit
 import HeadroomCore
-import ServiceManagement
 import SwiftUI
 
-/// The menu says what Headroom is doing about the Mac right now, or what it did today, and under that who
-/// holds the memory, with the one thing to do about each. The whole menu takes its tint from whether the
-/// Mac is short of memory.
+/// One screen that says how the Mac is doing and, when something is wrong, who is behind it. History, everything
+/// running, the Ask box and the settings are pages with a way back.
 public struct PopoverView: View {
     @Bindable var model: AppModel
     var showsFooter: Bool
@@ -26,28 +24,16 @@ public struct PopoverView: View {
                 JanitorView(model: model)
             case .ask:
                 AskView(model: model)
-            case .overview:
-                Tabs(model: model)
-                overview
-            case .activity:
-                Tabs(model: model)
-                ActivityView(model: model)
-            case .processes:
-                Tabs(model: model)
-                ProcessesView(model: model)
-            case .system:
-                Tabs(model: model)
-                SystemView(model: model)
-            case .rules:
-                Tabs(model: model)
-                RulesView(model: model)
+            case .overview: overview
+            case .activity: ActivityView(model: model)
+            case .processes: ProcessesView(model: model)
+            case .rules: RulesView(model: model)
             }
         }
-        .padding(Lun.space2)
+        .padding(.vertical, Lun.space2)
         .frame(width: 360)
         // Its own height whatever the window offers: offered less, text would squeeze instead of running off.
         .fixedSize(horizontal: false, vertical: true)
-        .background(strained ? Lun.tintSlow : Lun.tintCalm)
         .foregroundStyle(Lun.ink)
         .tint(Lun.ink)
         .overlay(alignment: .bottom) {
@@ -63,7 +49,6 @@ public struct PopoverView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         .frame(minHeight: heldHeight, maxHeight: rendering ? nil : .infinity, alignment: .top)
         .animation(reduceMotion ? nil : Lun.settle, value: model.toast)
-        .animation(reduceMotion ? nil : Lun.glide, value: strained)
         .onExitCommand { if model.page != .overview { model.page = .overview } }
         // A question left unanswered is a no.
         .onChange(of: model.page) { _, page in if page != .disk { model.confirmingAutoClean = false } }
@@ -78,9 +63,6 @@ public struct PopoverView: View {
         // The copy is English; keep dates and numbers from switching to the system language.
         .environment(\.locale, Locale(identifier: "en_GB"))
     }
-
-    /// Slow, or kept from it by something Headroom has paused: either way the menu turns warm.
-    private var strained: Bool { model.slowSince != nil || !model.holds.isEmpty }
 
     /// The least height the menu asks of its window: never more than the window has, so a menu that has just
     /// grown stays at the top and runs off the bottom until the window has grown too, instead of being centred.
@@ -105,7 +87,7 @@ public struct PopoverView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 10)
             }
-            if let paused = model.pausedSummary() {
+            if !model.isShort, let paused = model.pausedSummary() {
                 Notice(text: paused, answer: "Resume") { model.resumePaused() }
             }
             if let updates = model.updates {
@@ -115,40 +97,70 @@ public struct PopoverView: View {
                 case nil: EmptyView()
                 }
             }
-            HStack(spacing: Lun.space1) {
-                AskField(model: model)
-                if showsFooter { SettingsMenu(model: model) }
-            }
         }
+        .padding(.horizontal, Lun.space2)
+        if showsFooter { Footer(model: model) }
     }
 }
 
-// MARK: - Tabs
-
-/// The menu's pages, side by side at the top: what is going on now, and what Headroom did about it.
-struct Tabs: View {
-    @Bindable var model: AppModel
-
-    static let all: [(page: AppModel.Page, name: String)] = [(.overview, "Now"), (.processes, "Processes"), (.activity, "Activity"), (.rules, "Rules")]
+/// The ways out of the one screen, as plain words.
+private struct Footer: View {
+    let model: AppModel
 
     var body: some View {
-        HStack(spacing: Lun.space1) {
-            ForEach(Self.all, id: \.name) { tab in
-                let chosen = model.page == tab.page
-                Button(tab.name) { model.page = tab.page }
-                    .buttonStyle(.plain)
-                    .font(Lun.calloutLabel)
-                    .foregroundStyle(chosen ? Lun.ink : Lun.muted)
-                    .fixedSize()
-                    .padding(.horizontal, 9)
-                    .frame(height: 24)
-                    .background(chosen ? Lun.wash : .clear, in: Capsule())
-                    .contentShape(Capsule())
-            }
+        HStack(spacing: Lun.space4) {
+            link("History", "What Headroom Did, and When the Mac Was Hot or Slow", .activity)
+            link("Running", "Everything Running on This Mac", .processes)
+            link("Ask", "Ask Claude About This Mac", .ask)
             Spacer()
+            link("Settings", "What Headroom May Do", .rules)
         }
-        .padding(.horizontal, Lun.space2)
+        .padding(.horizontal, Lun.space4)
+        .padding(.bottom, Lun.space2)
+    }
+
+    private func link(_ name: String, _ help: String, _ page: AppModel.Page) -> some View {
+        Button(name) {
+            model.openItem = nil
+            model.page = page
+        }
+        .buttonStyle(LunLinkStyle())
+        .help(help)
+    }
+}
+
+/// The top of every other page: the way back, what the page is, and at most one thing to do.
+struct PageBar<Trailing: View>: View {
+    let model: AppModel
+    let title: String
+    var line: String?
+    @ViewBuilder let trailing: Trailing
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Lun.space1) {
+            IconButton(symbol: "chevron.left", help: "Back") { model.page = .overview }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).lunTitle().frame(height: 26)
+                if let line {
+                    Text(line)
+                        .font(Lun.callout)
+                        .foregroundStyle(Lun.muted)
+                        .monospacedDigit()
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: Lun.space2)
+            trailing.frame(height: 26)
+        }
+        .padding(.leading, Lun.space2)
+        .padding(.trailing, Lun.space4)
         .padding(.top, Lun.space1)
+    }
+}
+
+extension PageBar where Trailing == EmptyView {
+    init(model: AppModel, title: String, line: String? = nil) {
+        self.init(model: model, title: title, line: line) { EmptyView() }
     }
 }
 
@@ -181,16 +193,10 @@ struct ActivityView: View {
         let days = [Day(id: "Today", entries: entries.filter { $0.event.at >= today }),
                     Day(id: "Yesterday", entries: entries.filter { $0.event.at < today })].filter { !$0.entries.isEmpty }
         VStack(alignment: .leading, spacing: Lun.space4) {
-            VStack(alignment: .leading, spacing: Lun.space1) {
-                Text(headline(entries.filter { $0.event.at >= today && $0.event.kind != .updated }.count))
-                    .lunTitle()
-                Text("Everything Headroom did by itself, and why.")
-                    .font(Lun.callout)
-                    .foregroundStyle(Lun.muted)
-            }
-            .padding(.horizontal, Lun.space4)
-            if !model.tally.isEmpty { TallyCard(tally: model.tally) }
-            Today(model: model)
+            PageBar(model: model, title: headline(entries.filter { $0.event.at >= today && $0.event.kind != .updated }.count),
+                    line: model.heatToday.map { "Today: \($0.line)" } ?? "Everything Headroom did by itself, and why.")
+            if !model.tally.isEmpty { TallyCard(tally: model.tally).padding(.horizontal, Lun.space2) }
+            Today(model: model).padding(.horizontal, Lun.space2)
             BoundedScroll(maxHeight: 360) {
                 VStack(alignment: .leading, spacing: Lun.space4) {
                     ForEach(days) { day in
@@ -200,6 +206,7 @@ struct ActivityView: View {
                         }
                     }
                 }
+                .padding(.horizontal, Lun.space2)
             }
         }
     }
@@ -340,14 +347,14 @@ struct QueueCard: View {
                             .frame(width: 10)
                     }
                     .padding(.vertical, 10)
-                    .padding(.horizontal, Lun.space4)
+                    .padding(.horizontal, Lun.space3)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help("Show What Is Waiting")
                 if shows {
                     ForEach(waiting.map(Waiting.init)) { item in
-                        Hairline().padding(.horizontal, Lun.space4)
+                        Hairline().padding(.horizontal, Lun.space3)
                         HStack(spacing: Lun.space3) {
                             RowText(title: item.ticket.name, line: line(item.ticket))
                             Spacer(minLength: 0)
@@ -356,12 +363,13 @@ struct QueueCard: View {
                                 .help("Start It Now, Whatever Else Is Running")
                         }
                         .padding(.vertical, 10)
-                        .padding(.horizontal, Lun.space4)
+                        .padding(.horizontal, Lun.space3)
                         .help(item.ticket.reason.map { "Waiting because \($0)" } ?? "")
                     }
                 }
             }
-            .lunCard()
+            .background(Lun.wash, in: RoundedRectangle(cornerRadius: Lun.radius, style: .continuous))
+            .padding(.horizontal, Lun.space4)
         }
     }
 
@@ -485,69 +493,5 @@ struct MomentRow: View {
         .animation(Lun.quick, value: hovering)
         .onHover { hovering = $0 }
         .help("Ask Claude About This")
-    }
-}
-
-// MARK: - Settings
-
-/// The menu itself is the system's; only its button is Lun's.
-struct SettingsMenu: View {
-    @Bindable var model: AppModel
-    @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
-    @Environment(\.isSnapshotRender) private var rendering
-
-    var body: some View {
-        if rendering {
-            IconLabel(symbol: "gearshape").foregroundStyle(Lun.muted)
-        } else {
-            Menu {
-                Toggle("Make Room Automatically", isOn: Binding { model.settings.stepsIn } set: { model.settings.autoRelief = $0 })
-                Toggle("Explain Slowdowns Automatically", isOn: $model.autoExplain)
-                Button("Free Up Space…") { model.page = .disk }
-                Toggle("Clean Up Every Day…", isOn: Binding { model.settings.cleansUp } set: { on in
-                    if on {
-                        // The question is asked on the page that shows what would go.
-                        model.page = .disk
-                        model.confirmingAutoClean = true
-                    } else {
-                        model.turnOffAutoClean()
-                    }
-                })
-                Divider()
-                Toggle("Build Gate", isOn: $model.settings.gateEnabled)
-                Picker("Builds at Once", selection: $model.settings.maxConcurrentBuilds) {
-                    ForEach(1...4, id: \.self) { Text("\($0)").tag($0) }
-                }
-                if model.hookInstalled {
-                    Button("Remove Gate from Claude Code") { model.uninstallHook() }
-                } else {
-                    Button("Add Gate to Claude Code") { model.installHook() }
-                }
-                Divider()
-                Toggle("Open at Login", isOn: $launchAtLogin)
-                Button("Open Activity Monitor") {
-                    NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
-                }
-                Divider()
-                if let updates = model.updates {
-                    Button("Check for Updates…") { updates.check() }
-                }
-                Button("Quit Headroom") { NSApp.terminate(nil) }
-            } label: {
-                IconLabel(symbol: "gearshape")
-            }
-            .menuStyle(.button)
-            .buttonStyle(IconButtonStyle())
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Settings")
-            .onChange(of: launchAtLogin) { _, enabled in
-                do {
-                    if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-                } catch {
-                    launchAtLogin = SMAppService.mainApp.status == .enabled
-                }
-            }
-        }
     }
 }

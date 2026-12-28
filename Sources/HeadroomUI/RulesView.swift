@@ -1,133 +1,149 @@
 import HeadroomCore
+import ServiceManagement
 import SwiftUI
 
-/// The rules Headroom follows when it acts by itself, each one to change or switch off, and the projects
-/// it is told to leave alone.
+/// Everything Headroom does by itself, one line each, and the projects it leaves alone. What keeps the Mac
+/// cool is chosen on the one screen instead.
 struct RulesView: View {
     @Bindable var model: AppModel
+    @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
 
     var body: some View {
         VStack(alignment: .leading, spacing: Lun.space4) {
-            VStack(alignment: .leading, spacing: Lun.space1) {
-                Text("What Headroom may do").lunTitle()
-                Text("It acts by these rules and no others.")
-                    .font(Lun.callout)
-                    .foregroundStyle(Lun.muted)
-            }
-            .padding(.horizontal, Lun.space4)
-
-            group("Builds") {
-                rule("Make builds take turns", "Agents’ compiles and test runs wait in line instead of all running at once.") {
-                    LunSwitch(isOn: $model.settings.gateEnabled)
-                }
-                if model.settings.gateEnabled {
-                    Hairline().padding(.horizontal, Lun.space4)
-                    rule("Builds at once", "How many may run side by side.") {
-                        Choice(value: $model.settings.maxConcurrentBuilds, options: Array(1...6)) { "\($0)" }
+            PageBar(model: model, title: "Settings", line: "Point at a row to read what it does.")
+            BoundedScroll(maxHeight: 560) {
+                VStack(alignment: .leading, spacing: Lun.space4) {
+                    group("Agents’ builds and tests") {
+                        rule("Take turns", "Compiles and whole-project tests wait in line instead of all running at once") {
+                            LunSwitch(isOn: $model.settings.gateEnabled)
+                        }
+                        if model.settings.gateEnabled {
+                            rule("Builds at once", "How many may run side by side") {
+                                Choice(value: $model.settings.maxConcurrentBuilds, options: Array(1...6)) { "\($0)" }
+                            }
+                            rule("Test runs at once", "Whole-project tests and type checks have a line of their own") {
+                                Choice(value: Binding { model.settings.checksAtOnce } set: { model.settings.maxConcurrentChecks = $0 },
+                                       options: Array(1...6)) { "\($0)" }
+                            }
+                            rule("Longest wait", "After it they run anyway, if memory keeps up. Test runs wait two minutes at most") {
+                                Choice(value: $model.settings.maxWaitSeconds, options: [60, 120, 240, 480]) { Format.duration(Double($0)) }
+                            }
+                        }
+                        rule("Claude Code", model.hookInstalled ? "Asks Headroom before it builds" : "Not connected, so nothing waits in line") {
+                            if model.hookInstalled {
+                                Button("Disconnect") { model.uninstallHook() }.buttonStyle(LunButtonStyle(small: true))
+                            } else {
+                                Button("Connect") { model.installHook() }.buttonStyle(LunButtonStyle(small: true))
+                            }
+                        }
                     }
-                    Hairline().padding(.horizontal, Lun.space4)
-                    rule("Test runs at once", "Whole-project tests and type checks, in a line of their own.") {
-                        Choice(value: Binding { model.settings.checksAtOnce } set: { model.settings.maxConcurrentChecks = $0 },
-                               options: Array(1...6)) { "\($0)" }
+                    group("Automatically") {
+                        rule("Pause work when memory is short", "Freezes the heaviest agent’s builds and test browsers, which then carry on by themselves") {
+                            limit("Up to", isOn: model.settings.stepsIn, seconds: model.settings.longestPause, [60, 120, 300, 600]) {
+                                model.settings.autoRelief = $0 != nil
+                                if let seconds = $0 { model.settings.longestPauseSeconds = seconds }
+                            }
+                        }
+                        rule("End unused dev servers", "Nothing connected to them, and no agent beside them") {
+                            limit("After", isOn: model.settings.endsServers, seconds: model.settings.endServersAfter,
+                                  [1_800, 3_600, 7_200, 14_400, 28_800]) {
+                                model.settings.autoEndServers = $0 != nil
+                                if let seconds = $0 { model.settings.endServersAfterSeconds = seconds }
+                            }
+                        }
+                        rule("Shut down unused simulators", "Nothing has happened in them; what is installed stays") {
+                            limit("After", isOn: model.settings.shutsSimulators, seconds: model.settings.shutSimulatorsAfter,
+                                  [3_600, 7_200, 14_400, 28_800, 86_400]) {
+                                model.settings.autoShutSimulators = $0 != nil
+                                if let seconds = $0 { model.settings.shutSimulatorsAfterSeconds = seconds }
+                            }
+                        }
+                        rule("Clean up the disk every day", "Finished worktrees, idle build folders and caches unused for a week") {
+                            LunSwitch(isOn: Binding { model.settings.cleansUp } set: { on in
+                                if on {
+                                    // The question is asked on the page that shows what would go.
+                                    model.page = .disk
+                                    model.confirmingAutoClean = true
+                                } else {
+                                    model.turnOffAutoClean()
+                                }
+                            })
+                        }
+                        rule("Explain slowdowns", "Asks Claude why the Mac lags, and what would help") { LunSwitch(isOn: $model.autoExplain) }
                     }
-                    Hairline().padding(.horizontal, Lun.space4)
-                    rule("Longest wait", "Two minutes at most for test runs. After it, they run if memory keeps up.") {
-                        Choice(value: $model.settings.maxWaitSeconds, options: [60, 120, 240, 480]) { Format.duration(Double($0)) }
-                    }
-                    if !model.hookInstalled {
-                        Hairline().padding(.horizontal, Lun.space4)
-                        rule("Not connected to Claude Code", "Until it is, no build waits.") {
-                            Button("Connect") { model.installHook() }.buttonStyle(LunButtonStyle(small: true))
+                    LeftAlone(model: model)
+                    group("Headroom") {
+                        rule("Open at login") { LunSwitch(isOn: $launchAtLogin) }
+                        if let updates = model.updates {
+                            rule("Stay up to date", "New versions install while the menu is closed and nothing is going on") {
+                                LunSwitch(isOn: Binding { updates.isAutomatic } set: { updates.isAutomatic = $0 })
+                            }
                         }
                     }
                 }
+                .padding(.horizontal, Lun.space2)
             }
-
-            group("Heat") {
-                rule("When the Mac is hot", model.settings.heat.line) {
-                    Choice(value: Binding { HeatMode.allCases.firstIndex(of: model.settings.heat) ?? 1 }
-                                  set: { model.settings.heatMode = HeatMode.allCases[$0] },
-                           options: Array(HeatMode.allCases.indices)) { HeatMode.allCases[$0].name }
-                }
+            HStack(spacing: Lun.space4) {
+                Button("Free up disk…") { model.page = .disk }
+                if let updates = model.updates { Button("Check for updates…") { updates.check() } }
+                Spacer()
+                Button("Quit") { NSApp.terminate(nil) }
             }
-
-            group("Memory") {
-                rule("Pause work when memory runs short", "The heaviest agent’s builds and test browsers are frozen, then carry on by themselves.") {
-                    LunSwitch(isOn: Binding { model.settings.stepsIn } set: { model.settings.autoRelief = $0 })
-                }
-                if model.settings.stepsIn {
-                    Hairline().padding(.horizontal, Lun.space4)
-                    rule("Longest pause", "Nothing stays frozen longer, whatever memory says.") {
-                        Choice(value: Binding { Int(model.settings.longestPause) } set: { model.settings.longestPauseSeconds = $0 },
-                               options: [60, 120, 300, 600]) { Format.duration(Double($0)) }
-                    }
-                }
+            .buttonStyle(LunLinkStyle())
+            .lineLimit(1)
+            .padding(.horizontal, Lun.space4 + Lun.space2)
+            .padding(.bottom, Lun.space2)
+        }
+        .onChange(of: launchAtLogin) { _, enabled in
+            do {
+                if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            } catch {
+                launchAtLogin = SMAppService.mainApp.status == .enabled
             }
-
-            group("Dev servers") { ServerRule(model: model) }
-
-            group("Simulators") {
-                rule("Shut down simulators nobody uses", "A booted simulator holds a few gigabytes whether it is used or not. What is installed in it stays.") {
-                    LunSwitch(isOn: Binding { model.settings.shutsSimulators } set: { model.settings.autoShutSimulators = $0 })
-                }
-                if model.settings.shutsSimulators {
-                    Hairline().padding(.horizontal, Lun.space4)
-                    rule("After", "How long nothing must have happened in it.") {
-                        Choice(value: Binding { Int(model.settings.shutSimulatorsAfter) } set: { model.settings.shutSimulatorsAfterSeconds = $0 },
-                               options: [3_600, 7_200, 14_400, 28_800, 86_400]) { Format.duration(Double($0)) }
-                    }
-                }
-            }
-
-            group("Disk") {
-                rule("Clean up every day", "Finished worktrees, idle build folders and caches unused for a week.") {
-                    LunSwitch(isOn: Binding { model.settings.cleansUp } set: { on in
-                        if on {
-                            // The question is asked on the page that shows what would go.
-                            model.page = .disk
-                            model.confirmingAutoClean = true
-                        } else {
-                            model.turnOffAutoClean()
-                        }
-                    })
-                }
-            }
-
-            if let updates = model.updates {
-                group("Headroom") {
-                    rule("Stay up to date", "New versions install themselves while the menu is closed and nothing is going on.") {
-                        LunSwitch(isOn: Binding { updates.isAutomatic } set: { updates.isAutomatic = $0 })
-                    }
-                }
-            }
-
-            LeftAlone(model: model)
         }
     }
 
     private func group(_ name: String, @ViewBuilder rows: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: Lun.space2) {
             GroupLabel(name)
-            VStack(spacing: 0) { rows() }.lunCard()
+            VStack(spacing: 0) {
+                Group(subviews: rows()) { rows in
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                        if index > 0 { Hairline().padding(.horizontal, Lun.space4) }
+                        row
+                    }
+                }
+            }
+            .lunCard()
         }
     }
 
-    private func rule(_ title: String, _ line: String, @ViewBuilder control: () -> some View) -> some View {
+    /// A name and its control. What it means is under the pointer: the page is read once and used many times.
+    private func rule(_ title: String, _ help: String = "", @ViewBuilder control: () -> some View) -> some View {
         HStack(spacing: Lun.space3) {
-            RowText(title: title, line: line, lineLimit: 3)
-            Spacer(minLength: 0)
+            FadingLine(text: title)
             control()
         }
-        .lunRow()
+        .padding(.horizontal, Lun.space4)
+        .frame(height: 38)
+        .contentShape(Rectangle())
+        .help(help)
+    }
+
+    /// Off, or on with a time: one pill instead of a switch and a row under it.
+    private func limit(_ word: String, isOn: Bool, seconds: TimeInterval, _ options: [Int], set: @escaping (Int?) -> Void) -> some View {
+        Choice(value: Binding { isOn ? Int(seconds) : 0 } set: { set($0 == 0 ? nil : $0) }, options: [0] + options) {
+            $0 == 0 ? "Never" : "\(word) \(Format.duration(Double($0)))"
+        }
     }
 }
 
 extension HeatMode {
     var line: String {
         switch self {
-        case .cool: "Agents always compile gently. Coolest, and builds take two to four times as long."
-        case .balanced: "Agents’ builds are slowed until it has cooled, for five minutes at most."
-        case .fast: "Nothing is slowed to keep it cool."
+        case .cool: "Agents’ builds always run gently, and take 2–4 times as long."
+        case .balanced: "Agents’ builds slow down while the Mac is hot."
+        case .fast: "Nothing is slowed to keep the Mac cool."
         }
     }
 }
@@ -233,33 +249,5 @@ struct Choice: View {
             .padding(.horizontal, 10)
             .frame(height: 22)
             .background(Lun.wash, in: Capsule())
-    }
-}
-
-/// The switch for ending unused dev servers, and how long unused means. On the Rules page and under the
-/// list of servers.
-struct ServerRule: View {
-    @Bindable var model: AppModel
-
-    var body: some View {
-        row("End servers nobody uses", "Dev servers with nothing connected and no agent beside them are ended by themselves.") {
-            LunSwitch(isOn: Binding { model.settings.endsServers } set: { model.settings.autoEndServers = $0 })
-        }
-        if model.settings.endsServers {
-            Hairline().padding(.horizontal, Lun.space4)
-            row("After", "How long nothing must have been connected.") {
-                Choice(value: Binding { Int(model.settings.endServersAfter) } set: { model.settings.endServersAfterSeconds = $0 },
-                       options: [1_800, 3_600, 7_200, 14_400, 28_800]) { Format.duration(Double($0)) }
-            }
-        }
-    }
-
-    private func row(_ title: String, _ line: String, @ViewBuilder control: () -> some View) -> some View {
-        HStack(spacing: Lun.space3) {
-            RowText(title: title, line: line, lineLimit: 3)
-            Spacer(minLength: 0)
-            control()
-        }
-        .lunRow()
     }
 }

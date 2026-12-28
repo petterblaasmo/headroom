@@ -19,6 +19,29 @@ extension AppModel {
         }
     }
 
+    /// Short of memory, or kept from it by something Headroom has paused.
+    public var isShort: Bool { slowSince != nil || !holds.isEmpty }
+    /// Hot, or being cooled down. In Cool, builds run gently whatever the temperature, so that says nothing.
+    public var isHot: Bool { hotSince != nil || (settings.heat == .balanced && !slowed.isEmpty) }
+
+    /// Hot once the last half minute was, and until it is five degrees cooler, so the menu does not flicker.
+    func trackHeat(_ next: Snapshot) {
+        let now = next.system.timestamp
+        let window = lastHalfMinute.compactMap(\.system.temperature)
+        guard window.count >= 5 else { return }
+        let celsius = window.reduce(0, +) / Double(window.count)
+        if hotSince == nil, celsius >= HeatDay.hotAt { hotSince = now }
+        if hotSince != nil, celsius < HeatDay.hotAt - 5 { hotSince = nil }
+    }
+
+    var lastHalfMinute: [Snapshot] {
+        guard let now = recent.last?.system.timestamp else { return [] }
+        return recent.filter { now.timeIntervalSince($0.system.timestamp) <= 30 }
+    }
+
+    /// Who draws the power, averaged over the last half minute.
+    public var heatSources: [HeatSource] { HeatSource.averaged(lastHalfMinute) }
+
     /// Reads today's moments and what Headroom did from the history.
     public func refreshMoments() {
         reloadToday()
@@ -32,10 +55,15 @@ extension AppModel {
             work?(history)
             let day = history.day(since: since)
             let activity = history.events(since: since.addingTimeInterval(-86_400))
+            let hour = history.rows(since: Date().addingTimeInterval(-3_600)).compactMap { row in
+                row.watts.map { PowerPoint(at: row.minute, watts: $0) }
+            }
             await MainActor.run {
                 self.moments = day.moments
                 self.tally = day.tally
                 self.activity = activity
+                self.heatToday = day.heat
+                self.hour = hour
             }
         }
     }

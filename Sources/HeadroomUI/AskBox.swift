@@ -1,13 +1,12 @@
 import HeadroomCore
 import SwiftUI
 
-/// The field at the foot of the menu. Asking opens the conversation on its own page,
-/// so answers never push the overview down.
+/// The field at the foot of the conversation.
 struct AskField: View {
     @Bindable var model: AppModel
     @Environment(\.isSnapshotRender) private var rendering
 
-    private let placeholder = "Ask about your Mac"
+    private let placeholder = "Why was it slow this morning?"
 
     var body: some View {
         HStack(spacing: Lun.space2) {
@@ -22,8 +21,6 @@ struct AskField: View {
             Spacer(minLength: 0)
             if model.isAsking {
                 ProgressView().controlSize(.mini)
-            } else if model.page == .overview && !model.askTurns.isEmpty {
-                IconButton(symbol: "text.bubble", help: "Show the Conversation", small: true) { model.page = .ask }
             }
         }
         .font(Lun.body)
@@ -36,7 +33,6 @@ struct AskField: View {
     private func submit() {
         let question = model.askDraft
         guard !question.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        model.page = .ask
         Task { await model.ask(question) }
     }
 }
@@ -46,18 +42,13 @@ struct AskView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Lun.space4) {
-            HStack {
-                IconButton(symbol: "chevron.left", help: "Back") { model.page = .overview }
-                Spacer()
+            PageBar(model: model, title: "Ask about your Mac",
+                    line: model.askTurns.isEmpty ? "Claude reads what Headroom has measured, and answers." : nil) {
                 if !model.askTurns.isEmpty && !model.isAsking {
-                    Button("Clear") { model.clearConversation() }
-                        .buttonStyle(LunLinkStyle())
-                        .padding(.trailing, Lun.space2)
+                    Button("Clear") { model.clearConversation() }.buttonStyle(LunLinkStyle())
                 }
             }
-            .padding(.horizontal, Lun.space2)
-            .padding(.top, Lun.space1)
-            BoundedScroll(maxHeight: 400, anchor: .bottom) { turns }
+            if !model.askTurns.isEmpty { BoundedScroll(maxHeight: 400, anchor: .bottom) { turns } }
             if !model.isAsking, let followUps = model.askTurns.last?.answer?.followUps, !followUps.isEmpty {
                 Flow {
                     ForEach(followUps, id: \.self) { question in
@@ -65,9 +56,9 @@ struct AskView: View {
                             .buttonStyle(LunButtonStyle())
                     }
                 }
-                .padding(.horizontal, Lun.space4)
+                .padding(.horizontal, Lun.space4 + Lun.space2)
             }
-            AskField(model: model)
+            AskField(model: model).padding(.horizontal, Lun.space2)
         }
     }
 
@@ -101,7 +92,7 @@ struct AskView: View {
                 }
             }
         }
-        .padding(.horizontal, Lun.space4)
+        .padding(.horizontal, Lun.space4 + Lun.space2)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
