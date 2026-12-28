@@ -70,10 +70,10 @@ public enum Detectors {
             && process.cpuPercent >= thresholds.runawayCPUPercent
             && process.age >= thresholds.runawayMinAge
             && process.lifetimeCPU >= thresholds.runawayLifetimeCPU {
-            guard let cause = causeByPID[process.pid], cause.kind == .app || cause.kind == .other else { continue }
+            guard let cause = causeByPID[process.pid], [.app, .testApp, .other].contains(cause.kind) else { continue }
             let what = describe(process, in: cause)
             var actions = [SuggestedAction(kind: .killProcess, causeID: cause.id, pid: process.pid, label: "Kill this process")]
-            if cause.kind == .app { actions.append(SuggestedAction(kind: .quitApp, causeID: cause.id, label: "Quit \(cause.title)")) }
+            if cause.kind == .app || cause.kind == .testApp { actions.append(SuggestedAction(kind: .quitApp, causeID: cause.id, label: "Quit \(cause.title)")) }
             findings.append(Finding(
                 id: "runaway-\(process.pid)", severity: .warning,
                 title: "\(what) is stuck at \(Format.cpu(process.cpuPercent)) CPU",
@@ -128,7 +128,7 @@ public enum Detectors {
         switch cause.kind {
         case .build, .check, .languageServer, .agent, .browser, .server:
             [SuggestedAction(kind: .pause, causeID: cause.id, label: "Pause \(cause.title)")]
-        case .app:
+        case .app, .testApp:
             [SuggestedAction(kind: .quitApp, causeID: cause.id, label: "Quit \(cause.title)")]
         case .other:
             [SuggestedAction(kind: .terminate, causeID: cause.id, label: "End \(cause.title)")]

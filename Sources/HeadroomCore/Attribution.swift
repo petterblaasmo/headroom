@@ -97,6 +97,15 @@ public enum Known {
     static func isTestBrowser(_ process: ProcessSample) -> Bool {
         process.execName.hasPrefix("chrome-headless") || process.path.contains("/ms-playwright/")
             || process.path.contains("/puppeteer/") || process.path.contains("Chrome for Testing")
+            // Where a project keeps Playwright's browsers to itself.
+            || process.path.contains("/playwright-core/.local-browsers/")
+    }
+
+    /// Whether an app lies in a temporary folder, where agents put the copies they compare and nobody keeps an app.
+    /// Not where macOS runs a freshly downloaded app from.
+    static func isTemporary(_ bundle: String) -> Bool {
+        let path = bundle.hasPrefix("/private/") ? String(bundle.dropFirst("/private".count)) : bundle
+        return (path.hasPrefix("/tmp/") || path.hasPrefix("/var/folders/")) && !path.contains("/AppTranslocation/")
     }
 
     /// `next dev`, `vite`, `npm run dev` and what they fork. Next renames its worker to "next-server (v…)".
@@ -147,7 +156,7 @@ public enum Attribution {
             var agent: ProcessSample?
             var triggeredBy: ProcessSample?
             var members: [ProcessSample] = []
-            var tasks: [Int32] = []
+            var tasks: [Int32: [Int32]] = [:]
         }
         var groups: [String: Group] = [:]
 
@@ -158,7 +167,7 @@ public enum Attribution {
             let kind: CauseKind
             let anchor: ProcessSample
             var triggeredBy: ProcessSample?
-            var isTask = false
+            var task: Int32?
 
             if let host = ancestors.last(where: { $0.execName == Known.simulatorHost }) {
                 // A simulator is hundreds of small processes; one by one they say nothing.
@@ -200,7 +209,7 @@ public enum Attribution {
                 // An agent runs its commands through a shell; what it starts directly are its own helpers.
                 // The shell itself only waits, and the agent's own watchdog is a shell too, so neither counts.
                 if let index = ancestors.firstIndex(of: agent), index > 1 {
-                    isTask = Known.shells.contains(ancestors[index - 1].execName)
+                    task = Known.shells.contains(ancestors[index - 1].execName) ? ancestors[index - 1].pid : nil
                 }
             } else if let script = ancestors.last(where: { Known.scriptHosts.contains($0.execName) }),
                       let root = workingDirectory(of: script).flatMap(repo)?.root {
@@ -211,8 +220,10 @@ public enum Attribution {
             } else {
                 let owner = byPID[process.responsiblePID] ?? process
                 if let bundle = appBundle(owner.path) ?? appBundle(process.path) {
+                    // One in a main checkout is as likely the person's own build, so it stays an app.
+                    let isTest = Known.isTemporary(bundle) || repo((bundle as NSString).deletingLastPathComponent)?.isWorktree == true
                     key = "app:\(bundle)"
-                    kind = .app
+                    kind = isTest ? .testApp : .app
                     anchor = owner.pid == process.pid ? process : owner
                 } else {
                     key = "proc:\(process.displayName)"
@@ -223,16 +234,18 @@ public enum Attribution {
 
             var group = groups[key] ?? Group(key: key, kind: kind, anchor: anchor, agent: agent, triggeredBy: triggeredBy)
             group.members.append(process)
-            if isTask { group.tasks.append(process.pid) }
+            if let task { group.tasks[task, default: []].append(process.pid) }
             groups[key] = group
         }
 
         return groups.values.map { group in
-            let workDir = workingDirectory(of: group.anchor) ?? group.agent.flatMap(workingDirectory(of:))
+            // An opened app works in "/"; the checkout it was built in is where it lies.
+            let workDir = group.kind == .testApp ? appBundle(group.anchor.path).map { ($0 as NSString).deletingLastPathComponent }
+                : workingDirectory(of: group.anchor) ?? group.agent.flatMap(workingDirectory(of:))
             let repoInfo = workDir.flatMap(repo)
             var (title, detail) = labels(group.kind, anchor: group.anchor, agent: group.agent,
                                          triggeredBy: group.triggeredBy, repo: repoInfo,
-                                         appPath: group.kind == .app ? appBundle(group.anchor.path) : nil,
+                                         appPath: group.kind == .app || group.kind == .testApp ? appBundle(group.anchor.path) : nil,
                                          memberCount: group.members.count,
                                          devServer: group.members.contains(where: Known.isDevServer))
             let apps = group.kind == .simulator ? simulatorApps(group.members) : (names: [], cpu: 0)
@@ -242,7 +255,7 @@ public enum Attribution {
                 }
                 detail = apps.names.isEmpty ? "No app open" : "\(apps.names.prefix(2).joined(separator: ", ")) open"
             }
-            return Cause(
+            var cause = Cause(
                 id: group.key,
                 kind: group.kind,
                 title: title,
@@ -257,7 +270,7 @@ public enum Attribution {
                 diskWritePerSec: group.members.reduce(0) { $0 + $1.diskWritePerSec },
                 agentPID: group.agent?.pid,
                 directory: workDir,
-                taskPIDs: group.tasks.sorted(),
+                taskPIDs: group.tasks.values.flatMap { $0 }.sorted(),
                 // An app left open does nothing; one somebody or some test is using keeps the processor a little busy.
                 clients: apps.cpu >= Simulators.busyCPU ? apps.names.count : 0,
                 // An app's age is how long it has been open.
@@ -272,6 +285,8 @@ public enum Attribution {
                     : group.members.filter { Known.onlyCompiles(group.anchor) || Known.compilers.contains($0.execName) }.map(\.pid).sorted(),
                 isNarrow: Known.checkWords(group.anchor).map(Known.isNarrow) ?? false
             )
+            cause.tasks = group.tasks
+            return cause
         }
         .sorted { ($0.footprint, $0.cpuPercent) > ($1.footprint, $1.cpuPercent) }
     }
@@ -373,6 +388,9 @@ public enum Attribution {
         case .app:
             let name = appPath.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension } ?? anchor.displayName
             return (name, memberCount == 1 ? "1 process" : "\(memberCount) processes")
+        case .testApp:
+            let name = appPath.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension } ?? anchor.displayName
+            return ("\(name) test copy", context.joined(separator: " · "))
         case .simulator:
             return ("iOS simulator", "")
         case .system, .other:

@@ -28,6 +28,8 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
     public var browserIDs: [String]
     public var serverIDs: [String]
     public var otherIDs: [String]
+    /// Copies of an app its agent built and opened to try.
+    public var testAppIDs: [String]
     /// The ports its servers listen on.
     public var ports: [Int]
     /// The connections open to those ports: browser tabs showing a page of theirs, and anything else talking to them.
@@ -40,7 +42,7 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
     public init(id: String, title: String, project: String? = nil, footprint: UInt64, cpuPercent: Double,
                 agentIDs: [String] = [], buildIDs: [String] = [], browserIDs: [String] = [], serverIDs: [String] = [],
                 otherIDs: [String] = [], ports: [Int] = [], clients: Int = 0, serverAge: TimeInterval = 0, quietFor: TimeInterval = 0,
-                watts: Double = 0, checkIDs: [String] = []) {
+                watts: Double = 0, checkIDs: [String] = [], testAppIDs: [String] = []) {
         self.id = id
         self.title = title
         self.project = project ?? title
@@ -50,6 +52,7 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
         self.agentIDs = agentIDs
         self.buildIDs = buildIDs
         self.checkIDs = checkIDs
+        self.testAppIDs = testAppIDs
         self.browserIDs = browserIDs
         self.serverIDs = serverIDs
         self.otherIDs = otherIDs
@@ -59,7 +62,7 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
         self.quietFor = quietFor
     }
 
-    public var causeIDs: [String] { agentIDs + buildIDs + checkIDs + browserIDs + serverIDs + otherIDs }
+    public var causeIDs: [String] { agentIDs + buildIDs + checkIDs + browserIDs + testAppIDs + serverIDs + otherIDs }
     /// Servers and browsers nothing is using, with no build going on beside them: nothing connected and no
     /// CPU used for ten minutes, or for an hour where the ports are not known.
     public var leftoverIDs: [String] {
@@ -109,7 +112,7 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
         // An idle server is one to end, and its port is how a person knows which one it is.
         let idle = pausedFor == nil && quietFor >= 300
         let servers = idle && ports.count == 1 ? "port \(ports[0])" : count(serverIDs, "dev server") ?? ""
-        let things = [toolsLine, count(checkIDs, "test run") ?? "", servers].filter { !$0.isEmpty }.joined(separator: ", ")
+        let things = [toolsLine, count(checkIDs, "test run") ?? "", testAppIDs.count == 1 ? "test copy" : testAppIDs.isEmpty ? "" : "\(testAppIDs.count) test copies", servers].filter { !$0.isEmpty }.joined(separator: ", ")
         var state: String?
         if let pausedFor {
             state = pausedFor < 10 ? "Paused just now" : "Paused \(Format.duration(pausedFor)) ago"
@@ -124,7 +127,7 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
 }
 
 public enum Workloads {
-    static let kinds: Set<CauseKind> = [.agent, .build, .check, .languageServer, .browser, .server]
+    static let kinds: Set<CauseKind> = [.agent, .build, .check, .languageServer, .browser, .server, .testApp]
 
     /// Gathers causes per checkout. What an agent started goes with the checkout the agent sits in,
     /// wherever its build happens to run.
@@ -144,7 +147,7 @@ public enum Workloads {
             let group = members[key] ?? []
             func ids(_ kind: CauseKind) -> [String] { group.filter { $0.kind == kind }.map(\.id) }
             let repo = repo(key: key, group)
-            let folder = group.compactMap(\.directory).first.map { ($0 as NSString).lastPathComponent }
+            let folder = group.filter { $0.kind != .testApp }.compactMap(\.directory).first.map { ($0 as NSString).lastPathComponent }
             let project = repo?.project ?? folder.flatMap { $0.isEmpty ? nil : $0 } ?? group.first?.title ?? "Work"
             let title = repo.map { $0.shortName == $0.project ? $0.project : "\($0.project) · \($0.shortName)" } ?? project
             return Workload(id: key, title: title, project: project,
@@ -153,7 +156,7 @@ public enum Workloads {
                             agentIDs: ids(.agent), buildIDs: ids(.build), browserIDs: ids(.browser), serverIDs: ids(.server),
                             otherIDs: ids(.languageServer), ports: Set(group.flatMap(\.ports)).sorted(),
                             clients: group.reduce(0) { $0 + $1.clients }, serverAge: group.map(\.age).max() ?? 0,
-                            watts: group.reduce(0) { $0 + $1.watts }, checkIDs: ids(.check))
+                            watts: group.reduce(0) { $0 + $1.watts }, checkIDs: ids(.check), testAppIDs: ids(.testApp))
         }
         .sorted { ($0.footprint, $0.id) > ($1.footprint, $1.id) }
     }

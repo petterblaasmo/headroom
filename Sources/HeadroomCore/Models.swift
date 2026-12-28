@@ -172,6 +172,8 @@ public enum CauseKind: String, Codable, Sendable {
     case browser
     /// Dev servers and other scripts running in a checkout.
     case server
+    /// A copy of an app that an agent built and opened to try, from a worktree or a temporary folder.
+    case testApp
     /// A booted iOS simulator and everything that runs in it.
     case simulator
 }
@@ -191,6 +193,8 @@ public struct Cause: Codable, Sendable, Identifiable, Hashable {
     public var directory: String?
     /// For an agent: the processes of the commands it is running, as opposed to the agent and its helpers.
     public var taskPIDs: [Int32]
+    /// The same by command: the shell each one runs in, and its processes.
+    public var tasks: [Int32: [Int32]] = [:]
     public var appPath: String?
     public var footprint: UInt64
     public var cpuPercent: Double

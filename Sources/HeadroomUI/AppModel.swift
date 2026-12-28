@@ -24,11 +24,13 @@ public final class AppModel {
     /// The workloads Headroom froze on its own to make room.
     public internal(set) var holds: [Relief.Hold] = []
     // Keeping cool; the logic is in AppModel+Cooling.swift.
-    /// The workloads whose compilers run gently right now.
+    /// The workloads whose compilers, or whose tests and scripts, run gently right now.
     public internal(set) var slowed: [Cooling.Slowed] = []
     @ObservationIgnored var cooling = Cooling()
     @ObservationIgnored var coolingMode: HeatMode?
-    /// Every process slowed and not yet put back, by workload.
+    /// Every process in the sample before this one.
+    @ObservationIgnored var pidsBefore: Set<Int32> = []
+    /// Every process slowed and not yet put back, by workload and part.
     @ObservationIgnored var slowedPIDs: [String: Set<Int32>] = [:] {
         didSet {
             if isBundled, slowedPIDs != oldValue { PausedLedger.write(slowedPIDs.values.flatMap { $0 }, to: PausedLedger.slowedFile) }
