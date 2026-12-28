@@ -141,8 +141,8 @@ struct RulesView: View {
 extension HeatMode {
     var line: String {
         switch self {
-        case .cool: "Agents’ builds always run gently, and take 2–4 times as long."
-        case .balanced: "Agents’ builds slow down while the Mac is hot."
+        case .cool: "Builds always run gently, other work while it is hot."
+        case .balanced: "Agents’ work slows down while the Mac is hot."
         case .fast: "Nothing is slowed to keep the Mac cool."
         }
     }

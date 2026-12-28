@@ -195,6 +195,54 @@ private func stats(_ pressure: MemoryPressure, at timestamp: Date) -> SystemStat
     #expect(priority(pid) > 4)
 }
 
+/// A dev server that a slowed command starts is born slowed, and nothing else would give it its speed back.
+@MainActor
+@Test func whatASlowedCommandStartsAndIsNoTestGetsItsFullSpeed() async throws {
+    let shell = Process()
+    let pipe = Pipe()
+    shell.executableURL = URL(fileURLWithPath: "/bin/sh")
+    shell.arguments = ["-c", "read x; sleep 30 & echo $!; wait"]
+    let input = Pipe()
+    shell.standardInput = input
+    shell.standardOutput = pipe
+    try shell.run()
+    defer { shell.terminate() }
+    let command = shell.processIdentifier
+    let model = AppModel()
+    model.recordsHistory = false
+    model.actsInTests = true
+    var now = Date(timeIntervalSince1970: 1_800_000_000)
+    func sample(server: Int32? = nil) {
+        now.addTimeInterval(3)
+        var system = stats(.normal, at: now)
+        system.temperature = 95
+        func cause(_ id: String, _ kind: CauseKind, _ pid: Int32) -> Cause {
+            Cause(id: id, kind: kind, title: id, detail: "", anchorPID: pid, pids: [pid], repo: nil, agentName: "claude", appPath: nil,
+                  footprint: 1, cpuPercent: 90, diskWritePerSec: 0, watts: 5)
+        }
+        model.considerCooling(Snapshot(system: system, causes: [cause("check:1", .check, command)] + (server.map { [cause("server:1", .server, $0)] } ?? []),
+                                       findings: [], topProcesses: []), mode: .balanced)
+    }
+    for _ in 0..<12 { sample() }
+    #expect(priority(command) == 4)
+    input.fileHandleForWriting.write(Data("go\n".utf8))
+    let line = String(decoding: pipe.fileHandleForReading.availableData, as: UTF8.self)
+    let server = try #require(Int32(line.trimmingCharacters(in: .whitespacesAndNewlines)))
+    defer { kill(server, SIGTERM) }
+    #expect(priority(server) == 4)
+    sample(server: server)
+    #expect(priority(server) > 4)
+    #expect(priority(command) == 4)
+    // Also what it started after the last sample, which no list knows.
+    var swept = 0
+    model.sweepAll = { swept += 1 }
+    model.stopCooling()
+    #expect(priority(command) > 4)
+    #expect(swept == 1)
+    sample()
+    #expect(swept == 1)
+}
+
 /// The scheduler's priority as `ps` shows it: 4 in the background, 31 for an ordinary process.
 private func priority(_ pid: Int32) -> Int {
     let ps = Process()

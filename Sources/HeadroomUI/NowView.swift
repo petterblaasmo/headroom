@@ -100,16 +100,18 @@ struct StatusHead: View {
             return "Slow for \(Format.minutes(snapshot.system.timestamp.timeIntervalSince(since))). \(headline)"
         }
         if !model.slowed.isEmpty {
-            let whose = model.slowed.count == 1 ? "One agent’s builds run" : "\(model.slowed.count) agents’ builds run"
-            return model.settings.heat == .cool ? "\(whose) gently, and take longer." : "\(whose) gently until it has cooled."
+            let count = Set(model.slowed.map(\.id)).count
+            let what = model.slowed.contains { $0.part == .rest } ? "work runs" : "builds run"
+            let whose = count == 1 ? "One agent’s \(what)" : "\(count) agents’ \(what)"
+            return model.settings.heat == .cool && what == "builds run" ? "\(whose) gently, and take longer." : "\(whose) gently until it has cooled."
         }
         if model.hotSince != nil {
             if model.settings.heat == .fast { return "Nothing is slowed while it is set to Fast." }
             // Slowed for as long as an agent waits for a command.
-            if snapshot.workloads.contains(where: model.isFinishing) { return "The builds left are finishing at full speed." }
-            if snapshot.workloads.contains(where: { !snapshot.compiling($0).isEmpty }) { return "Agents’ builds are slowed one at a time." }
+            if snapshot.workloads.contains(where: model.isFinishing) { return "What is left is finishing at full speed." }
+            if model.hasMoreToSlow { return "Agents’ work is about to be slowed." }
             let named = model.heatSources.reduce(0) { $0 + $1.watts }
-            return named < (snapshot.system.watts ?? 0) * 0.4 ? "Most of it is macOS’s own work, the screen and graphics." : "No agent’s build is behind it."
+            return named < (snapshot.system.watts ?? 0) * 0.4 ? "Most of it is macOS’s own work, the screen and graphics." : "No agent’s work is behind it."
         }
         return "Nothing for you to do."
     }
@@ -243,7 +245,7 @@ struct HeatList: View {
                     if slowed.contains(source.id) {
                         Button("Full speed") { model.fullSpeed(source.id) }
                             .buttonStyle(LunButtonStyle(small: true))
-                            .help("Leave Its Builds at Full Speed for Ten Minutes")
+                            .help("Leave It at Full Speed for Ten Minutes")
                     }
                 }
                 Hairline().padding(.horizontal, Lun.space4)

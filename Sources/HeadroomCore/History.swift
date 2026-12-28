@@ -152,7 +152,7 @@ public struct HistoryEvent: Sendable, Equatable {
         switch kind {
         case .hold: done = "Waited \(Format.duration(seconds))"
         case .pause: done = "Paused for \(Format.duration(seconds))" + (bytes > 0 ? ", held \(Format.bytes(bytes))" : "")
-        case .slow: done = "Build slowed for \(Format.duration(seconds))"
+        case .slow: done = "Slowed for \(Format.duration(seconds))"
         case .freed: done = "Freed \(Format.bytes(bytes))"
         case .ended: done = "Dev server ended" + (bytes > 0 ? ", held \(Format.bytes(bytes))" : "")
         case .closed: done = "Test browser closed" + (bytes > 0 ? ", held \(Format.bytes(bytes))" : "")
