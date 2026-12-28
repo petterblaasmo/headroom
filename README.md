@@ -57,7 +57,7 @@ Headroom answers the questions that view leaves open:
 
 ### Fix
 
-- **Cool, Balanced or Fast**: agents' builds run gently while the Mac is hot, always or never.
+- **Cool, Balanced or Fast**: agents' work runs gently while the Mac is hot. Cool slows their builds all the time, Fast slows nothing.
 - **Things to tidy up**: unused simulators, idle dev servers and apps that have grown large, each with the memory it gives back.
 - **Pause** an agent's builds without losing the agent's session, and resume them later.
 - **End** a dev server nobody has open, **shut down** a simulator, **quit** or **restart** an app.
@@ -83,7 +83,7 @@ Everything automatic is listed under Settings, can be switched off, and is writt
 | Take turns | on, 2 at once | An agent's heavy build waits until a slot is free, at most 8 minutes |
 | Pause work when memory is short | on | The heaviest builds and test browsers are frozen, then resumed when there is room, after 5 minutes at most. Work no T3 Code agent is waiting on goes first |
 | End unused dev servers | off | Dev servers with nothing connected for 2 hours are ended, or after 10 minutes once every T3 Code thread in the checkout is settled. Never while a thread there is working |
-| When the Mac is hot | Balanced | Agents' compilers run at background priority until it has cooled, for five minutes of each build at most. Cool always does, Fast never |
+| When the Mac is hot | Balanced | Agents' compilers run at background priority until it has cooled, and their tests, test browsers and scripts too if that is not enough, for five minutes each at most. Cool always slows compilers, Fast nothing |
 | Shut down unused simulators | off | Simulators unused for 4 hours are shut down, or for 30 minutes while no T3 Code thread is working anywhere |
 | Clean up the disk every day | off | Removes what a fresh disk scan marks safe |
 | Stay up to date | on | A new version is fetched, verified and installed while the menu is closed and nothing is going on |

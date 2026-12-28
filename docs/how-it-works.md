@@ -28,6 +28,7 @@ libproc sample ──► Attribution ──► Causes ──► Workloads ──
    | Language server | `sourcekit-lsp`, `tsserver`, `rust-analyzer`… |
    | Test run | `jest`, `vitest`, `playwright test` or `tsc`, and their workers |
    | Test browser | A headless Chrome, or anything from Playwright's or Puppeteer's folders |
+   | Test copy | An app opened from a worktree or a temporary folder |
    | Dev server | `next dev`, `vite`, `npm run dev` and what they fork, one per checkout |
    | Agent | `claude`, `codex`, `gemini`, `aider`… and the shells it runs |
    | Simulator | Everything under one `launchd_sim`, named from the device's `device.plist` |
@@ -59,15 +60,15 @@ A slowdown starts when, over the last minute, memory pressure was raised for at 
 
 ## Keeping cool
 
-`Cooling` moves agents' compilers to background priority (`PRIO_DARWIN_BG`), where the same work takes a fraction of the power and two to four times as long. Gentler settings change nothing on a process that already runs. Nothing is stopped.
+`Cooling` moves what agents run to background priority (`PRIO_DARWIN_BG`), where the same work takes a fraction of the power and two to four times as long. Gentler settings change nothing on a process that already runs. Nothing is stopped. The same pages in Playwright's WebKit drew 5.2 W at full speed and 0.8 W slowed, took three times as long, and used half the energy in all (M5 Pro).
 
-| Mode | When compilers are slowed |
-|---|---|
-| Balanced (default) | At 80 °C averaged over 30 s: the hungriest checkout first, another every 24 s while it stays hot. Back to full speed, one at a time, after a minute at 70 °C or less; that minute doubles, up to eight, when the heat comes straight back. Five minutes of each build at most, since an agent gives a command only so long; the next build in the checkout is slowed again |
-| Cool | Always |
-| Fast | Never |
+| Mode | Compilers | Tests, test browsers, agents' commands, test copies of apps |
+|---|---|---|
+| Balanced (default) | At 80 °C averaged over 30 s: the hungriest checkout first, another every 24 s while it stays hot. Back to full speed, one at a time, after a minute at 70 °C or less; that minute doubles, up to eight, when the heat comes straight back. Five minutes of each build at most, since an agent gives a command only so long; the next build in the checkout is slowed again | From 24 s after the first build was slowed if it is still hot, or at once if no build is behind it. All of them together, and new ones as they start, since a test is over before its turn would come. They get their speed back first, and after five minutes at most |
+| Cool | Always | As in Balanced |
+| Fast | Never | Never |
 
-Test runs keep their speed, because they fail on time limits of their own; only the compilers in them are slowed. So does a build a person started in their main checkout. On a Mac whose temperature cannot be read, Balanced does nothing.
+A slowed test may run into a time limit of its own, which is why builds go first. Agents, dev servers and the app in front keep their speed, and so does a build a person started in their main checkout. A process started by a slowed one is born slowed, so whatever is new and not on the list gets its full speed within one sample. On a Mac whose temperature cannot be read, Balanced does nothing.
 
 The slowed process ids are kept in `slowed.json` while they are slowed, and the next launch puts back whatever a crash left behind.
 

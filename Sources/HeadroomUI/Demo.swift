@@ -296,7 +296,9 @@ extension AppModel {
         })
         if hot {
             for second in stride(from: -30.0, through: 0, by: 3) { apply(Demo.hotSnapshot(at: Date().addingTimeInterval(second))) }
-            slowed = heatSources.prefix(2).map { Cooling.Slowed(id: $0.id, title: $0.title, pids: [], since: Date().addingTimeInterval(-70)) }
+            slowed = zip(heatSources, Cooling.Part.allCases).map {
+                Cooling.Slowed(id: $0.id, title: $0.title, pids: [], since: Date().addingTimeInterval(-70), part: $1)
+            }
         } else if calm {
             apply(Demo.calmSnapshot())
         } else {
