@@ -16,6 +16,7 @@ public actor Monitor {
 
     private struct ProcessCounters {
         var cpuNanos: UInt64
+        var energyNanojoules: UInt64
         var diskWritten: UInt64
     }
 
@@ -35,6 +36,8 @@ public actor Monitor {
     /// When an installed app was last seen running in each simulator.
     private var simulatorsUsed: [String: Date] = [:]
     private let repos: RepoResolver
+    /// Opened on the first sample that wants them; the build gate never does.
+    private lazy var sensors = Sensors()
 
     /// `repoLookupWait` bounds how long a sample waits to learn which repo a process works in, which can
     /// take as long as macOS's privacy prompt for ~/Documents is up. The app passes 0 and never waits.
@@ -48,8 +51,13 @@ public actor Monitor {
     }
 
     /// A full snapshot. Rates are zero on the first call; call again after a second or more.
-    public func sample(topCount: Int = 40) -> Snapshot {
-        let system = sampleSystem()
+    public func sample(topCount: Int = 40, sensing: Bool = true) -> Snapshot {
+        var system = sampleSystem()
+        if sensing, let reading = sensors?.read(at: system.timestamp) {
+            system.watts = reading.watts
+            system.temperature = reading.temperature
+            system.fan = reading.fan
+        }
         let processes = sampleProcesses()
         var causes = Attribution.causes(processes: processes, repo: { [repos] in repos.resolve($0) })
         let ages = Dictionary(processes.map { ($0.pid, $0.age) }, uniquingKeysWith: { first, _ in first })
@@ -76,7 +84,7 @@ public actor Monitor {
     }
 
     /// Only what the build gate needs: no per-process rates, so no warm-up sample.
-    public func quickSample() -> Snapshot { sample(topCount: 0) }
+    public func quickSample() -> Snapshot { sample(topCount: 0, sensing: false) }
 
     private func sampleSystem() -> SystemStats {
         let now = ProcessInfo.processInfo.systemUptime
@@ -152,15 +160,22 @@ public actor Monitor {
             let usage = Sys.rusage(pid)
             let cpuNanos = usage.map { UInt64(Double($0.ri_user_time + $0.ri_system_time) * Sys.nanosPerTick) } ?? 0
             let written = usage?.ri_diskio_byteswritten ?? 0
+            let energy = usage?.ri_energy_nj ?? 0
+            let startTicks = usage?.ri_proc_start_abstime ?? 0
+            let age = startTicks > 0 && nowTicks > startTicks ? Double(nowTicks - startTicks) * Sys.nanosPerTick / 1e9 : 0
             var cpuPercent = 0.0
             var writeRate = 0.0
+            var watts = 0.0
             if dt > 0, let last = lastProcesses[pid], cpuNanos >= last.cpuNanos {
                 cpuPercent = Double(cpuNanos - last.cpuNanos) / (dt * 1e9) * 100
                 writeRate = written >= last.diskWritten ? Double(written - last.diskWritten) / dt : 0
+                watts = energy >= last.energyNanojoules ? Double(energy - last.energyNanojoules) / 1e9 / dt : 0
+            } else if dt > 0, age <= dt {
+                // Started since the last sample, as most of a build's compilers have: all it used, it used now.
+                watts = Double(energy) / 1e9 / dt
             }
-            counters[pid] = ProcessCounters(cpuNanos: cpuNanos, diskWritten: written)
+            counters[pid] = ProcessCounters(cpuNanos: cpuNanos, energyNanojoules: energy, diskWritten: written)
 
-            let startTicks = usage?.ri_proc_start_abstime ?? 0
             // Self-updating CLIs (claude) exec a file named after their version, e.g. "2.1.339".
             let versionNamed = bsd.name.first?.isNumber ?? false
             var info = details[pid]
@@ -173,13 +188,11 @@ public actor Monitor {
                                cwd: wants ? Sys.cwd(pid) : nil)
                 details[pid] = info
             }
-            let age = startTicks > 0 && nowTicks > startTicks ? Double(nowTicks - startTicks) * Sys.nanosPerTick / 1e9 : 0
-
             samples.append(ProcessSample(
                 pid: pid, ppid: bsd.ppid, uid: bsd.uid, execName: info?.name ?? bsd.name, path: Sys.path(pid),
                 responsiblePID: Sys.responsiblePID(pid), args: info?.args, cwd: info?.cwd,
                 footprint: usage?.ri_phys_footprint ?? 0, cpuPercent: cpuPercent,
-                cpuTime: Double(cpuNanos) / 1e9, age: age, diskWritePerSec: writeRate
+                cpuTime: Double(cpuNanos) / 1e9, age: age, diskWritePerSec: writeRate, watts: watts
             ))
         }
 

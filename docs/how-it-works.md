@@ -19,7 +19,7 @@ libproc sample ──► Attribution ──► Causes ──► Workloads ──
                                 (findings)
 ```
 
-1. **Sample.** `Monitor` reads every process through `libproc`: footprint, CPU time, disk writes, parent, and the process that answers for it. Counters become rates between two samples.
+1. **Sample.** `Monitor` reads every process through `libproc`: footprint, CPU time, disk writes, parent, and the process that answers for it. Counters become rates between two samples, and the energy macOS counts per process becomes watts. The Mac's sensors say what it draws in all, how warm the chip is and how fast the fans turn.
 2. **Group.** `Attribution` walks each process's ancestors and files it under the thing a person would name:
 
    | Cause | How it is recognised |
@@ -35,6 +35,17 @@ libproc sample ──► Attribution ──► Causes ──► Workloads ──
 
 3. **Gather.** `Workloads` joins causes per checkout or agent session: the agent, its builds, its test browsers and the dev servers in the same folder become "my-app · feat/search".
 4. **Judge.** `Detectors` are plain rules over the figures: swapping, memory pressure, too many builds at once, a process stuck on a core for hours, a full disk. They decide *that* something is wrong. Claude is asked only for *why*, and never decides what gets paused.
+
+## Where the heat comes from
+
+| Figure | Source |
+|---|---|
+| Watts, whole Mac | The system management controller, key `PSTR`. Chip, memory, screen and the rest; not what charges the battery |
+| Hottest | The hottest believable sensor on the processor and graphics cores, read every 12 s |
+| Fans | The fastest one, as a share of its top speed |
+| Watts per checkout or app | `ri_energy_nj` from `proc_pid_rusage`, summed over its processes |
+
+macOS does not tell an ordinary app what other users' processes draw, so its own work is only known as part of what is left when the named watts are taken off the total. That rest also holds the screen, memory, graphics, and processes that came and went between two samples.
 
 ## When the Mac counts as slow
 
@@ -53,4 +64,4 @@ The frozen process ids are written to `paused.json`. If the app dies, the next l
 
 ## History
 
-One row a minute goes into `~/Library/Application Support/Headroom/history.sqlite`: the system figures, the findings and the biggest causes. Everything Headroom did by itself is stored beside it. Rows are pruned after 14 days. The Ask box answers from this.
+One row a minute goes into `~/Library/Application Support/Headroom/history.sqlite`: the system figures, watts, temperature and fans, the findings, the biggest causes and who drew the most power. Everything Headroom did by itself is stored beside it. Rows are pruned after 14 days. The Ask box answers from this.

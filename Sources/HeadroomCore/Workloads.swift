@@ -20,6 +20,7 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
     public var project: String
     public var footprint: UInt64
     public var cpuPercent: Double
+    public var watts: Double
     public var agentIDs: [String]
     public var buildIDs: [String]
     public var browserIDs: [String]
@@ -36,12 +37,14 @@ public struct Workload: Codable, Sendable, Identifiable, Equatable {
 
     public init(id: String, title: String, project: String? = nil, footprint: UInt64, cpuPercent: Double,
                 agentIDs: [String] = [], buildIDs: [String] = [], browserIDs: [String] = [], serverIDs: [String] = [],
-                otherIDs: [String] = [], ports: [Int] = [], clients: Int = 0, serverAge: TimeInterval = 0, quietFor: TimeInterval = 0) {
+                otherIDs: [String] = [], ports: [Int] = [], clients: Int = 0, serverAge: TimeInterval = 0, quietFor: TimeInterval = 0,
+                watts: Double = 0) {
         self.id = id
         self.title = title
         self.project = project ?? title
         self.footprint = footprint
         self.cpuPercent = cpuPercent
+        self.watts = watts
         self.agentIDs = agentIDs
         self.buildIDs = buildIDs
         self.browserIDs = browserIDs
@@ -146,7 +149,8 @@ public enum Workloads {
                             cpuPercent: group.reduce(0) { $0 + $1.cpuPercent },
                             agentIDs: ids(.agent), buildIDs: ids(.build), browserIDs: ids(.browser), serverIDs: ids(.server),
                             otherIDs: ids(.languageServer), ports: Set(group.flatMap(\.ports)).sorted(),
-                            clients: group.reduce(0) { $0 + $1.clients }, serverAge: group.map(\.age).max() ?? 0)
+                            clients: group.reduce(0) { $0 + $1.clients }, serverAge: group.map(\.age).max() ?? 0,
+                            watts: group.reduce(0) { $0 + $1.watts })
         }
         .sorted { ($0.footprint, $0.id) > ($1.footprint, $1.id) }
     }

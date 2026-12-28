@@ -216,7 +216,8 @@ public enum Attribution {
                 age: group.kind == .simulator || group.kind == .app ? group.anchor.age : 0,
                 parts: group.members.sorted { ($0.footprint, $0.pid) > ($1.footprint, $1.pid) }.prefix(6).map {
                     ProcessPart(pid: $0.pid, name: $0.displayName, footprint: $0.footprint, cpuPercent: $0.cpuPercent)
-                }
+                },
+                watts: group.members.reduce(0) { $0 + $1.watts }
             )
         }
         .sorted { ($0.footprint, $0.cpuPercent) > ($1.footprint, $1.cpuPercent) }
