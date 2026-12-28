@@ -88,6 +88,24 @@ private let two: [(Int32, Double)] = [(1, 6), (2, 11)]
         #expect(steps.count == 1)
     }
 
+    @Test func theNextBuildInTheCheckoutIsSlowedAgain() {
+        let repo = RepoInfo(root: "/w", project: "app", branch: "x", isWorktree: true)
+        var cooling = Cooling()
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        func pass(_ seconds: Int, build pid: Int32) -> [Cooling.Step] {
+            (0..<seconds / 3).flatMap { _ in
+                now.addTimeInterval(3)
+                let next = Snapshot(system: system(95), causes: [build(pid, watts: 9, repo: repo)], findings: [], topProcesses: [])
+                return cooling.step(next, mode: .balanced, now: now)
+            }
+        }
+        #expect(ids(pass(360, build: 1), slow: false).count == 1)
+        #expect(pass(120, build: 1).isEmpty)
+        let next = pass(30, build: 2)
+        #expect(ids(next, slow: true).count == 1)
+        #expect(cooling.slowed.first?.pids == [2])
+    }
+
     @Test func coolSlowsAtOnceWhateverTheTemperatureAndFastNever() {
         var run = Run()
         #expect(Set(ids(run.pass(3, nil, builds: two, mode: .cool), slow: true)) == ["work:build:1", "work:build:2"])
