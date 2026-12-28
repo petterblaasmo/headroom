@@ -107,6 +107,8 @@ public struct HistoryEvent: Sendable, Equatable {
     public enum Kind: String, Sendable {
         /// Froze an agent's work to make room. `seconds` is how long, `bytes` the memory it held.
         case pause
+        /// Ran an agent's compilers at background priority for `seconds` to keep the Mac cool.
+        case slow
         /// The build gate kept a build waiting for `seconds`.
         case hold
         /// Removed `bytes` from the disk.
@@ -142,7 +144,7 @@ public struct HistoryEvent: Sendable, Equatable {
         switch kind {
         case .freed: "Disk"
         case .updated: "Headroom"
-        case .pause, .hold, .ended, .shutDown: subject
+        case .pause, .slow, .hold, .ended, .shutDown: subject
         }
     }
 
@@ -152,6 +154,7 @@ public struct HistoryEvent: Sendable, Equatable {
         switch kind {
         case .hold: done = "Build waited \(Format.duration(seconds))"
         case .pause: done = "Paused for \(Format.duration(seconds))" + (bytes > 0 ? ", held \(Format.bytes(bytes))" : "")
+        case .slow: done = "Build slowed for \(Format.duration(seconds))"
         case .freed: done = "Freed \(Format.bytes(bytes))"
         case .ended: done = "Dev server ended" + (bytes > 0 ? ", held \(Format.bytes(bytes))" : "")
         case .shutDown: done = "Shut down" + (bytes > 0 ? ", held \(Format.bytes(bytes))" : "")
@@ -192,7 +195,7 @@ public struct DayTally: Sendable, Equatable {
                 pausedSeconds += event.seconds
             case .freed:
                 freedBytes += event.bytes
-            case .ended, .shutDown, .updated:
+            case .slow, .ended, .shutDown, .updated:
                 break
             }
         }

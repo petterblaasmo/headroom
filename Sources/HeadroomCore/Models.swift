@@ -208,11 +208,14 @@ public struct Cause: Codable, Sendable, Identifiable, Hashable {
     public var quietFor: TimeInterval
     /// Watts its processes drew on the processor together.
     public var watts: Double
+    /// For a build: the processes that only compile, which may be slowed. A test run keeps its tests out of it.
+    public var compilingPIDs: [Int32]
 
     public init(id: String, kind: CauseKind, title: String, detail: String, anchorPID: Int32, pids: [Int32], repo: RepoInfo?, agentName: String?, appPath: String?, footprint: UInt64, cpuPercent: Double, diskWritePerSec: Double,
                 agentPID: Int32? = nil, directory: String? = nil, taskPIDs: [Int32] = [], ports: [Int] = [], clients: Int = 0, age: TimeInterval = 0, quietFor: TimeInterval = 0,
-                parts: [ProcessPart] = [], watts: Double = 0) {
+                parts: [ProcessPart] = [], watts: Double = 0, compilingPIDs: [Int32] = []) {
         self.parts = parts
+        self.compilingPIDs = compilingPIDs
         self.watts = watts
         self.quietFor = quietFor
         self.agentPID = agentPID

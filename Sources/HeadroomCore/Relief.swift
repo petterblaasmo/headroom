@@ -194,6 +194,9 @@ public struct Relief: Sendable {
 public enum PausedLedger {
     public static var file: URL { HeadroomSettings.directory.appendingPathComponent("paused.json") }
 
+    /// The same for processes slowed to keep the Mac cool.
+    public static var slowedFile: URL { HeadroomSettings.directory.appendingPathComponent("slowed.json") }
+
     public static func write(_ pids: [Int32], to file: URL = PausedLedger.file) {
         if pids.isEmpty {
             try? FileManager.default.removeItem(at: file)
