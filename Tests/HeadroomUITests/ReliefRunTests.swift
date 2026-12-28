@@ -233,8 +233,14 @@ private func stats(_ pressure: MemoryPressure, at timestamp: Date) -> SystemStat
     sample(server: server)
     #expect(priority(server) > 4)
     #expect(priority(command) == 4)
+    // Also what it started after the last sample, which no list knows.
+    var swept = 0
+    model.sweepAll = { swept += 1 }
     model.stopCooling()
     #expect(priority(command) > 4)
+    #expect(swept == 1)
+    sample()
+    #expect(swept == 1)
 }
 
 /// The scheduler's priority as `ps` shows it: 4 in the background, 31 for an ordinary process.

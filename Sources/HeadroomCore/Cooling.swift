@@ -104,8 +104,10 @@ public struct Cooling: Sendable {
     private var spared: [String: Date] = [:]
     /// What has been slowed for as long as it may be.
     private var finishing: Set<String> = []
-    /// The app a person is looking at, which is never slowed.
+    /// The app a person is looking at. Whatever it is part of is not slowed.
     public var inFront: Int32?
+    /// Processes that something may connect to. A command with one of them in it is a server, whatever its name.
+    public var serving: Set<Int32> = []
 
     public init(tuning: Tuning = Tuning()) {
         self.tuning = tuning
@@ -123,7 +125,9 @@ public struct Cooling: Sendable {
         samples.removeAll { now.timeIntervalSince($0.at) > tuning.longestCalm + 60 }
         spared = spared.filter { $0.value > now }
         let units = snapshot.workloads.flatMap(snapshot.slowable)
-        finishing.formIntersection(units.filter { mode == .balanced || $0.part == .rest }.map(\.id))
+        // A build stays let go for as long as it exists, also while no compiler of it happens to run.
+        let known = Set(units.map(\.id) + snapshot.causes.flatMap { cause in Part.allCases.map { Slowable.id(cause, $0) } })
+        finishing = finishing.filter { known.contains($0) && (mode == .balanced || !$0.hasSuffix("/\(Part.compilers.rawValue)")) }
         // In Cool a build may take as long as it takes; what has time limits of its own may not.
         func hasLimit(_ part: Part) -> Bool { mode == .balanced || part == .rest }
 
@@ -143,17 +147,8 @@ public struct Cooling: Sendable {
         })
         slowed.removeAll { released.contains($0.key) }
 
-        let taken = Set(slowed.map(\.key)).union(released)
-        /// The workloads with this part left to slow, the hungriest first, and what it draws.
         func candidates(_ part: Part) -> [(workload: Workload, watts: Double)] {
-            guard mode != .fast else { return [] }
-            return snapshot.workloads.compactMap { workload in
-                let key = Slowed(id: workload.id, title: "", pids: [], since: now, part: part).key
-                guard !taken.contains(key), !handsOff.contains(workload.id), spared[workload.id] == nil else { return nil }
-                let units = self.units(workload, part, in: snapshot)
-                return units.isEmpty ? nil : (workload, units.reduce(0) { $0 + $1.watts })
-            }
-            .sorted { ($0.watts, $0.workload.id) > ($1.watts, $1.workload.id) }
+            mode == .fast ? [] : self.candidates(part, in: snapshot, handsOff: handsOff).filter { !released.contains("\($0.workload.id)/\(part.rawValue)") }
         }
         func slow(_ workload: Workload, _ part: Part, at celsius: Double?) {
             let one = Slowed(id: workload.id, title: workload.title, pids: pids(workload, part, in: snapshot), since: now, temperature: celsius, part: part)
@@ -174,13 +169,13 @@ public struct Cooling: Sendable {
             steps.append(.restore(one, .cooled))
         } else if let celsius = average(over: tuning.hotFor, now: now), celsius >= tuning.hotAt {
             let waited = lastSlow.map { now.timeIntervalSince($0) >= tuning.nextAfter } ?? true
-            let build = candidates(.compilers).first { $0.watts >= tuning.minimumWatts }
+            let build = candidates(.compilers).first { $0.watts >= least(.compilers) }
             var next: [(Workload, Part)] = []
             if waited, let build { next.append((build.workload, .compilers)) }
             // The rest once a build slowed was not enough, or there is none. All of it, and what is new as it comes:
             // tests are over within a minute or so, before their turn if they were taken one at a time.
             if slowed.contains(where: { $0.part == .rest }) || (waited && (build == nil || !slowed.isEmpty)) {
-                next += candidates(.rest).filter { $0.watts >= tuning.minimumRestWatts }.map { ($0.workload, .rest) }
+                next += candidates(.rest).filter { $0.watts >= least(.rest) }.map { ($0.workload, .rest) }
             }
             if !next.isEmpty {
                 if let lastEased, now.timeIntervalSince(lastEased) < 120 {
@@ -195,10 +190,34 @@ public struct Cooling: Sendable {
         return steps
     }
 
-    /// What may be slowed in a part of a workload now: not what is left to finish, nor the app in front.
+    private func least(_ part: Part) -> Double { part == .compilers ? tuning.minimumWatts : tuning.minimumRestWatts }
+
+    /// The workloads with this part left to slow, the hungriest first, and what it draws.
+    private func candidates(_ part: Part, in snapshot: Snapshot, handsOff: Set<String>) -> [(workload: Workload, watts: Double)] {
+        snapshot.workloads.compactMap { workload in
+            guard !slowed.contains(where: { $0.id == workload.id && $0.part == part }), !handsOff.contains(workload.id),
+                  spared[workload.id] == nil else { return nil }
+            let units = units(workload, part, in: snapshot)
+            return units.isEmpty ? nil : (workload, units.reduce(0) { $0 + $1.watts })
+        }
+        .sorted { ($0.watts, $0.workload.id) > ($1.watts, $1.workload.id) }
+    }
+
+    /// Whether there is anything left to slow if it stays hot.
+    public func hasMore(in snapshot: Snapshot, handsOff: Set<String> = []) -> Bool {
+        Part.allCases.contains { part in candidates(part, in: snapshot, handsOff: handsOff).contains { $0.watts >= least(part) } }
+    }
+
+    /// The processes that could turn out to be servers: what agents' commands and builds started.
+    public func mayServe(in snapshot: Snapshot) -> Set<Int32> {
+        Set(snapshot.workloads.flatMap(snapshot.slowable).filter(\.mayServe).flatMap(\.pids))
+    }
+
+    /// What may be slowed in a part of a workload now: not what is left to finish, a server, or the app in front.
     private func units(_ workload: Workload, _ part: Part, in snapshot: Snapshot) -> [Slowable] {
         snapshot.slowable(workload).filter { unit in
-            unit.part == part && !finishing.contains(unit.id) && !(unit.isApp && inFront.map(unit.pids.contains) ?? false)
+            unit.part == part && !finishing.contains(unit.id) && !(inFront.map(unit.pids.contains) ?? false)
+                && !(unit.mayServe && !serving.isDisjoint(with: unit.pids))
         }
     }
 
@@ -239,38 +258,40 @@ struct Slowable: Equatable {
     var part: Cooling.Part
     var pids: [Int32]
     var watts: Double
-    var isApp = false
+    /// Whether it could be a server. A browser and a test copy of an app listen for the test that drives them.
+    var mayServe = false
+
+    static func id(_ cause: Cause, _ part: Cooling.Part) -> String { "\(cause.id)/\(part.rawValue)" }
 }
 
 extension Snapshot {
-    /// What an agent has a hand in, in a workload. What a person started themselves, in their own checkout, runs
-    /// at the speed they expect.
-    private func agents(_ ids: [String], in workload: Workload) -> [Cause] {
-        ids.compactMap(cause).filter { $0.agentName != nil || !workload.agentIDs.isEmpty || $0.repo?.isWorktree == true }
-    }
-
-    public func canSlow(_ workload: Workload) -> Bool { !slowable(workload).isEmpty }
-
     /// Everything that may be slowed in a workload: never its agent, its language servers or its dev servers.
     func slowable(_ workload: Workload) -> [Slowable] {
         var units: [Slowable] = []
-        for cause in agents(workload.buildIDs + workload.checkIDs + workload.browserIDs, in: workload) {
+        for cause in (workload.buildIDs + workload.checkIDs + workload.browserIDs).compactMap(cause) {
+            // What a person started themselves, in their own checkout, runs at the speed they expect.
+            let isAgents = cause.agentName != nil || cause.repo?.isWorktree == true
             let compiling = Set(cause.compilingPIDs)
             let rest = cause.pids.filter { !compiling.contains($0) }
-            if !compiling.isEmpty { units.append(Slowable(id: cause.id, part: .compilers, pids: cause.compilingPIDs, watts: cause.watts)) }
+            // A build that went through a queue does not say who asked for it; an agent beside it probably did.
+            if !compiling.isEmpty, isAgents || !workload.agentIDs.isEmpty {
+                units.append(Slowable(id: Slowable.id(cause, .compilers), part: .compilers, pids: cause.compilingPIDs, watts: cause.watts))
+            }
             // The driver above the compilers waits for them, so what it draws is only counted when there are none.
-            if !rest.isEmpty {
-                units.append(Slowable(id: "\(cause.id)/rest", part: .rest, pids: rest, watts: compiling.isEmpty ? cause.watts : 0))
+            if !rest.isEmpty, isAgents {
+                units.append(Slowable(id: Slowable.id(cause, .rest), part: .rest, pids: rest, watts: compiling.isEmpty ? cause.watts : 0,
+                                      mayServe: cause.kind == .build))
             }
         }
         for agent in workload.agentIDs.compactMap(cause) {
             // By command, so that one that has had its five minutes is told from the next.
+            let share = agent.watts / Double(max(1, agent.taskPIDs.count))
             units += agent.tasks.sorted { $0.key < $1.key }.map { shell, pids in
-                Slowable(id: "\(agent.id)/\(shell)", part: .rest, pids: pids.sorted(), watts: agent.watts * Double(pids.count) / Double(max(1, agent.tasks.values.reduce(0) { $0 + $1.count })))
+                Slowable(id: "\(agent.id)/\(shell)", part: .rest, pids: pids.sorted(), watts: share * Double(pids.count), mayServe: true)
             }
         }
         // Nobody but an agent opens an app from a worktree or a temporary folder.
-        units += workload.testAppIDs.compactMap(cause).map { Slowable(id: $0.id, part: .rest, pids: $0.pids, watts: $0.watts, isApp: true) }
+        units += workload.testAppIDs.compactMap(cause).map { Slowable(id: Slowable.id($0, .rest), part: .rest, pids: $0.pids, watts: $0.watts) }
         return units
     }
 }

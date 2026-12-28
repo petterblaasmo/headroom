@@ -103,13 +103,13 @@ struct StatusHead: View {
             let count = Set(model.slowed.map(\.id)).count
             let what = model.slowed.contains { $0.part == .rest } ? "work runs" : "builds run"
             let whose = count == 1 ? "One agent’s \(what)" : "\(count) agents’ \(what)"
-            return model.settings.heat == .cool && !model.isHot ? "\(whose) gently, and take longer." : "\(whose) gently until it has cooled."
+            return model.settings.heat == .cool && what == "builds run" ? "\(whose) gently, and take longer." : "\(whose) gently until it has cooled."
         }
         if model.hotSince != nil {
             if model.settings.heat == .fast { return "Nothing is slowed while it is set to Fast." }
             // Slowed for as long as an agent waits for a command.
             if snapshot.workloads.contains(where: model.isFinishing) { return "What is left is finishing at full speed." }
-            if snapshot.workloads.contains(where: snapshot.canSlow) { return "Agents’ work is about to be slowed." }
+            if model.hasMoreToSlow { return "Agents’ work is about to be slowed." }
             let named = model.heatSources.reduce(0) { $0 + $1.watts }
             return named < (snapshot.system.watts ?? 0) * 0.4 ? "Most of it is macOS’s own work, the screen and graphics." : "No agent’s work is behind it."
         }

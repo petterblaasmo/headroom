@@ -30,6 +30,10 @@ public final class AppModel {
     @ObservationIgnored var coolingMode: HeatMode?
     /// Every process in the sample before this one.
     @ObservationIgnored var pidsBefore: Set<Int32> = []
+    /// Something was slowed since the last sweep, so something it started may be slow without being on any list.
+    @ObservationIgnored var mayHaveStrays = false
+    /// Gives everything of this user's its full speed. Only the installed app: a test would undo what that one does.
+    @ObservationIgnored lazy var sweepAll: () -> Void = { [isBundled] in if isBundled { ProcessControl.fullSpeedEverywhere() } }
     /// Every process slowed and not yet put back, by workload and part.
     @ObservationIgnored var slowedPIDs: [String: Set<Int32>] = [:] {
         didSet {
@@ -181,7 +185,7 @@ public final class AppModel {
         // Whatever an earlier run left frozen when it crashed or was killed runs again.
         if isBundled {
             PausedLedger.recover()
-            PausedLedger.recover(from: PausedLedger.slowedFile) { ProcessControl.fullSpeed($0) }
+            PausedLedger.recover(from: PausedLedger.slowedFile) { _ in ProcessControl.fullSpeedEverywhere() }
         }
         startNotifications()
         noteUpdate()

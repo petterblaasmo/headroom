@@ -228,6 +228,64 @@ private let two: [(Int32, Double)] = [(1, 6), (2, 11)]
         #expect(cooling.slowed.first?.pids == [30])
     }
 
+    @Test func aCommandSomethingMayConnectToIsAServerWhateverItsName() {
+        var cooling = Cooling(), now = Date(timeIntervalSince1970: 1_800_000_000)
+        var agent = Self.cause("agent:2", .agent, [2, 11, 12, 21], watts: 6)
+        agent.tasks = [10: [11, 12], 20: [21]]
+        let snapshot = Snapshot(system: system(95), causes: [agent], findings: [], topProcesses: [])
+        #expect(cooling.mayServe(in: snapshot) == [11, 12, 21])
+        cooling.serving = [12] // `python3 -m http.server`, say.
+        _ = Self.pass(&cooling, &now, 30, 95, [agent])
+        #expect(cooling.slowed.first?.pids == [21])
+        #expect(!cooling.hasMore(in: snapshot))
+    }
+
+    @Test func aBrowserWindowInFrontKeepsItsSpeedToo() {
+        var cooling = Cooling(), now = Date(timeIntervalSince1970: 1_800_000_000)
+        cooling.inFront = 7
+        #expect(Self.pass(&cooling, &now, 60, 95, [Self.cause("browser:7", .browser, [7, 8], watts: 5)]).isEmpty)
+    }
+
+    @Test func aPersonsOwnTestsBesideAnAgentKeepTheirSpeed() {
+        let main = RepoInfo(root: "/m", project: "shop", branch: "main", isWorktree: false)
+        let causes = [Self.cause("agent:2", .agent, [2], watts: 1, repo: main), Self.cause("check:5", .check, [5], watts: 5, agent: nil, repo: main)]
+        var cooling = Cooling(), now = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(Self.pass(&cooling, &now, 60, 95, causes).isEmpty)
+    }
+
+    @Test func aBuildThatHadItsFiveMinutesIsNotForgottenBetweenTwoCompilers() {
+        var cooling = Cooling(), now = Date(timeIntervalSince1970: 1_800_000_000)
+        var tests = Self.cause("build:1", .build, [1], watts: 9)
+        tests.compilingPIDs = [1]
+        _ = Self.pass(&cooling, &now, 345, 95, [tests])
+        #expect(cooling.slowed.isEmpty)
+        var between = tests
+        between.compilingPIDs = []
+        cooling.inFront = 1 // Only the compilers matter here.
+        _ = Self.pass(&cooling, &now, 3, 95, [between])
+        cooling.inFront = nil
+        _ = Self.pass(&cooling, &now, 60, 95, [tests])
+        #expect(cooling.slowed.isEmpty)
+    }
+
+    @Test func webKitsHelpersGoWithTheBrowserThatStartedThem() throws {
+        let folder = "/Users/me/Library/Caches/ms-playwright/webkit-2388"
+        func helper(_ pid: Int32, age: TimeInterval) -> ProcessSample {
+            // launchd starts it, and the app the agent lives in answers for it.
+            ProcessSample(pid: pid, ppid: 1, execName: "com.apple.WebKit", path: "\(folder)/com.apple.WebKit.GPU.xpc/Contents/MacOS/GPU", responsiblePID: 90, age: age)
+        }
+        func run(_ agent: Int32, _ browser: Int32, age: TimeInterval) -> [ProcessSample] {
+            [ProcessSample(pid: agent, ppid: 90, execName: "claude", cwd: "/w"), ProcessSample(pid: agent + 1, ppid: agent, execName: "zsh"),
+             ProcessSample(pid: browser, ppid: agent + 1, execName: "Playwright", path: "\(folder)/Playwright.app/Contents/MacOS/Playwright", age: age)]
+        }
+        let app = ProcessSample(pid: 90, ppid: 1, execName: "T3 Code", path: "/Applications/T3 Code.app/Contents/MacOS/T3 Code")
+        let causes = Attribution.causes(processes: [app] + run(10, 15, age: 100) + run(20, 25, age: 40) + [helper(30, age: 99), helper(31, age: 39)],
+                                        repo: { _ in nil })
+        #expect(causes.first { $0.id == "browser:15" }?.pids == [15, 30])
+        #expect(causes.first { $0.id == "browser:25" }?.pids == [25, 31])
+        #expect(causes.first { $0.id == "browser:25" }?.agentPID == 20)
+    }
+
     @Test func knowsTheCopiesOfAnAppAnAgentOpened() throws {
         func kind(_ path: String) throws -> Cause {
             let app = ProcessSample(pid: 10, ppid: 1, execName: "Shop", path: path)

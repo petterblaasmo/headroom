@@ -101,6 +101,11 @@ public enum Known {
             || process.path.contains("/playwright-core/.local-browsers/")
     }
 
+    /// The version of a browser a process belongs to: the path up to "webkit-2388".
+    static func browserFolder(_ process: ProcessSample) -> String? {
+        process.path.range(of: #"^.*?/webkit-[^/]+/"#, options: .regularExpression).map { String(process.path[$0]) }
+    }
+
     /// Whether an app lies in a temporary folder, where agents put the copies they compare and nobody keeps an app.
     /// Not where macOS runs a freshly downloaded app from.
     static func isTemporary(_ bundle: String) -> Bool {
@@ -135,13 +140,21 @@ public enum Attribution {
     ) -> [Cause] {
         let byPID = Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
 
+        // Playwright's WebKit does its work in helpers launchd starts, and macOS holds the app the agent lives in
+        // answerable for them. So they go with the youngest browser that was there before them, from the same folder.
+        let browsers = processes.filter { $0.ppid > 1 && Known.isTestBrowser($0) }
+        func browser(of helper: ProcessSample) -> ProcessSample? {
+            if let owner = byPID[helper.responsiblePID], owner.pid != helper.pid, Known.isTestBrowser(owner) { return owner }
+            let folder = Known.browserFolder(helper)
+            return browsers.filter { $0.age >= helper.age - 1 && Known.browserFolder($0) == folder }.min { ($0.age, $0.pid) < ($1.age, $1.pid) }
+        }
+
         func chain(_ process: ProcessSample) -> [ProcessSample] {
             var result = [process]
             var current = process
             while result.count < 64 {
-                // launchd starts a WebKit browser's helpers, so only the process answering for them says whose they are.
                 let next = current.ppid > 1 ? byPID[current.ppid]
-                    : Known.isTestBrowser(current) ? byPID[current.responsiblePID] : nil
+                    : Known.isTestBrowser(current) ? browser(of: current) ?? byPID[current.responsiblePID] : nil
                 guard let next, !result.contains(where: { $0.pid == next.pid }) else { break }
                 result.append(next)
                 current = next

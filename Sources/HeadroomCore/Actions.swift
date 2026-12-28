@@ -27,6 +27,13 @@ public enum ProcessControl {
         pids.filter { setpriority(PRIO_DARWIN_PROCESS, id_t($0), 0) != 0 }
     }
 
+    /// Full speed for every process of this user, whoever slowed it: a slowed process passes it on to what it
+    /// starts, which no list of ours knows. Nothing changes for one that was never slowed, or that slowed itself.
+    public static func fullSpeedEverywhere() { fullSpeed(Sys.allPIDs()) }
+
+    /// Whether it waits for something to connect to it.
+    public static func listens(_ pid: Int32) -> Bool { !Sys.tcpSockets(pid).listening.isEmpty }
+
     /// SIGTERM now, SIGKILL for anything still alive after `grace` seconds.
     public static func terminate(_ pids: [Int32], grace: TimeInterval = 5) async {
         // A stopped process can't handle SIGTERM until it runs again.

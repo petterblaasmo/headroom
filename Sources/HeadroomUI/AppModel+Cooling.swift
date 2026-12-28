@@ -13,7 +13,11 @@ extension AppModel {
         if let coolingMode, coolingMode != mode { stopCooling(at: now) }
         coolingMode = mode
         cooling.inFront = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        let handsOff = Set(next.workloads.filter { settings.leavesAlone($0.project) }.map(\.id))
+        // Only looked up while it matters: it takes a look at every file each of them has open.
+        if !cooling.slowed.isEmpty || next.system.temperature.map({ $0 >= cooling.tuning.coolAt }) ?? false {
+            cooling.serving = Set(cooling.mayServe(in: next).filter(ProcessControl.listens))
+        }
+        let handsOff = leftAlone(next)
         for step in cooling.step(next, mode: mode, handsOff: handsOff, now: now) {
             if case .restore(let one, let why) = step { restore(one, in: next, at: now, why: why) }
         }
@@ -40,9 +44,24 @@ extension AppModel {
     private func releaseStrays(_ next: Snapshot) {
         let all = Set(next.causes.flatMap(\.pids))
         defer { pidsBefore = all }
-        guard !slowedPIDs.isEmpty || !slowed.isEmpty else { return }
+        if slowedPIDs.isEmpty, mayHaveStrays { sweep() }
+        guard !slowedPIDs.isEmpty else { return }
+        mayHaveStrays = true
         ProcessControl.fullSpeed(Array(all.subtracting(pidsBefore).subtracting(allSlowedPIDs)))
     }
+
+    /// Once nothing is to be slowed any more, nothing is: also what was started too late to be in any sample.
+    private func sweep() {
+        mayHaveStrays = false
+        sweepAll()
+    }
+
+    private func leftAlone(_ snapshot: Snapshot) -> Set<String> {
+        Set(snapshot.workloads.filter { settings.leavesAlone($0.project) }.map(\.id))
+    }
+
+    /// Whether more of what agents run would be slowed if it stays hot.
+    var hasMoreToSlow: Bool { snapshot.map { cooling.hasMore(in: $0, handsOff: leftAlone($0)) } ?? false }
 
     /// Whether what it runs has been slowed for as long as it may be, and now finishes at full speed.
     func isFinishing(_ workload: Workload) -> Bool { snapshot.map { cooling.isFinishing(workload, in: $0) } ?? false }
@@ -61,6 +80,7 @@ extension AppModel {
     public func stopCooling(at now: Date = Date(), wait: Bool = false) {
         for one in cooling.letGoAll() { restore(one, in: snapshot, at: now, why: .cooled, wait: wait) }
         slowed = []
+        if mayHaveStrays { sweep() }
     }
 
     private func restore(_ one: Cooling.Slowed, in snapshot: Snapshot?, at now: Date, why: Cooling.Why?, wait: Bool = false) {
